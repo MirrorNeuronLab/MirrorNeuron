@@ -13,6 +13,7 @@ defmodule MirrorNeuron.Sandbox.WitNativeSkills do
       ) do
     with [skill, method] <- String.split(operation, "."),
          true <- declared?(record, skills, skill),
+         {:ok, service} <- service_binding(record, skill),
          {:ok, arguments} when is_map(arguments) <- Jason.decode(input) do
       command = %{
         "kind" => "wit_skill",
@@ -25,7 +26,7 @@ defmodule MirrorNeuron.Sandbox.WitNativeSkills do
       }
 
       observation = native[:observation]
-      command = WitModelWait.bind(command, observation)
+      command = command |> Map.merge(service) |> WitModelWait.bind(observation)
 
       timeout =
         if observation, do: :infinity, else: :timer.seconds(Wasmtime.max_compute_seconds())
@@ -55,6 +56,20 @@ defmodule MirrorNeuron.Sandbox.WitNativeSkills do
       end
     else
       _ -> {:error, :invalid_native_skill_request}
+    end
+  end
+
+  defp service_binding(record, skill) do
+    runtime = get_in(record, ["manifest", "runtime"]) || %{}
+    name = String.replace(skill, "-", "_") <> "_skill"
+
+    case Map.fetch(runtime["skill_services"] || %{}, name) do
+      :error -> {:ok, %{}}
+      {:ok, key} ->
+        case get_in(runtime, ["models", key]) do
+          model when is_map(model) -> {:ok, %{"service_model" => model}}
+          _ -> :error
+        end
     end
   end
 
