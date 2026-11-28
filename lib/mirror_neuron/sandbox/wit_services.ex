@@ -45,7 +45,8 @@ defmodule MirrorNeuron.Sandbox.WitServices do
 
     fn key, args ->
       if is_reference(wit_ref) and
-           key in ["model.generate-json", "skill.workflow-context.query-knowledge"] do
+           (key in ["model.generate-json", "skill.workflow-context.query-knowledge"] or
+              service_method?(key, config["wasm_service_skills"] || [])) do
         sdk_node = if key == "model.generate-json", do: coordinator, else: native.executor
         timeout = MirrorNeuron.Runner.HostLocal.Beacons.timeout_ms(config)
 
@@ -55,6 +56,15 @@ defmodule MirrorNeuron.Sandbox.WitServices do
       end
     end
   end
+
+  defp service_method?("skill." <> operation, skills) when is_list(skills) do
+    case String.split(operation, ".") do
+      [interface, _method] -> (String.replace(interface, "-", "_") <> "_skill") in skills
+      _ -> false
+    end
+  end
+
+  defp service_method?(_, _), do: false
 
   def call(
         execution,

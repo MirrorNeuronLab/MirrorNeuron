@@ -1491,3 +1491,5 @@ without returning the contents. Typed JSON commits retain the artifact kind
 consumed by downstream Python workers.
 
 A Wasmtime command reports progress with agent beacons bound to its executor process. Core accounts for the full output stream against its byte budget and routes SDK data results separately from truncated diagnostic text. The workflow graph owns event and completion authority.
+
+A Wasmtime `microservice` skill import requires the selected component, its digest and an individual method grant. Core resolves `service` against the executing job’s `runtime.models` and supplies that recipe to the native SDK alongside the job and run identity. The SDK manages the Docker service on the admitted node.

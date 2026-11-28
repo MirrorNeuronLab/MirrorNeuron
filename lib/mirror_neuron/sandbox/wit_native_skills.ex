@@ -12,11 +12,12 @@ defmodule MirrorNeuron.Sandbox.WitNativeSkills do
         %{skills: skills, executor: executor, access: access} = native
       ) do
     with [skill, method] <- String.split(operation, "."),
-         true <- declared?(record, skills, skill),
-         {:ok, service} <- service_binding(record, skill),
+         %{} = dep <- declared(record, skills, skill),
+         {:ok, service} <- service_binding(record, dep),
          {:ok, arguments} when is_map(arguments) <- Jason.decode(input) do
       command = %{
-        "kind" => "wit_skill",
+        "kind" =>
+          if(dep["type"] == "microservice", do: "wit_skill_microservice", else: "wit_skill"),
         "scope" => scope,
         "run_data_ref" => SharedStorage.run_data_ref(record),
         "job_data_write" => record["job_data_access"] == "read_write" and access == "read_write",
@@ -59,36 +60,34 @@ defmodule MirrorNeuron.Sandbox.WitNativeSkills do
     end
   end
 
-  defp service_binding(record, skill) do
-    runtime = get_in(record, ["manifest", "runtime"]) || %{}
-    name = String.replace(skill, "-", "_") <> "_skill"
-
-    case Map.fetch(runtime["skill_services"] || %{}, name) do
-      :error -> {:ok, %{}}
-      {:ok, key} ->
-        case get_in(runtime, ["models", key]) do
-          model when is_map(model) -> {:ok, %{"service_model" => model}}
-          _ -> :error
-        end
+  defp service_binding(record, %{"type" => "microservice", "service" => key})
+       when is_binary(key) do
+    case get_in(record, ["manifest", "runtime", "models", key]) do
+      model when is_map(model) -> {:ok, %{"service_model" => model}}
+      _ -> :error
     end
   end
 
-  defp declared?(record, selected, interface) do
+  defp service_binding(_, %{"type" => "wit"}), do: {:ok, %{}}
+  defp service_binding(_, _), do: :error
+
+  defp declared(record, selected, interface) do
     deps = get_in(record, ["manifest", "skill_dependencies"]) || []
     base = String.replace(interface, "-", "_")
     skill_name = base <> "_skill"
     package_name = "mn_sdk_" <> base
 
-    Enum.any?(deps, fn
+    Enum.find(deps, fn
       %{
         "name" => name,
         "source" => source,
-        "type" => "wit",
+        "type" => type,
         "version" => "1.0.0",
         "sha256" => digest
       }
-      when source in ["skill", "payload"] and is_binary(digest) ->
-        name in selected and
+      when is_binary(digest) ->
+        ((type == "wit" and source in ["skill", "payload"]) or
+           (type == "microservice" and source == "docker")) and name in selected and
           (name == skill_name or (source == "payload" and name == package_name)) and
           Regex.match?(~r/\A[0-9a-f]{64}\z/, digest)
 
