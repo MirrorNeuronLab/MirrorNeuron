@@ -1,6 +1,8 @@
 defmodule MirrorNeuron.ConfigTest do
   use ExUnit.Case, async: false
 
+  import MirrorNeuron.RuntimeFixtures.Helpers, only: [override_env: 2]
+
   alias MirrorNeuron.Config
   alias MirrorNeuron.Config.Schema
 
@@ -245,6 +247,71 @@ defmodule MirrorNeuron.ConfigTest do
       restore_env("MN_CANCEL_JOB_CALL_TIMEOUT_MS", previous_cancel_job_call_timeout)
       restore_env("MN_MESSAGE_ACK_TIMEOUT_MS", previous_ack_timeout)
       restore_env("MN_MESSAGE_LEASE_RENEW_MS", previous_lease_renew)
+    end
+  end
+
+  test "Redis startup validates both sentinel and direct connection settings" do
+    # Config validation only parses these declarations. The running test Redis
+    # connection stays under its own supervised configuration.
+    settings = %{
+      "MN_REDIS_HA_MODE" => "sentinel",
+      "MN_REDIS_SENTINELS" => "127.0.0.1:26379",
+      "MN_REDIS_SENTINEL_MASTER" => "fixture-master",
+      "MN_REDIS_DB" => "0",
+      "MN_REDIS_WAIT_REPLICAS" => "0",
+      "MN_REDIS_WAIT_TIMEOUT_MS" => "100"
+    }
+
+    for {key, value} <- settings, do: override_env(key, value)
+    assert :ok = Config.validate!()
+
+    for {key, value} <- [
+          {"MN_REDIS_SENTINELS", ""},
+          {"MN_REDIS_SENTINEL_MASTER", " "},
+          {"MN_REDIS_DB", "-1"},
+          {"MN_REDIS_WAIT_REPLICAS", "-1"},
+          {"MN_REDIS_WAIT_TIMEOUT_MS", "-1"},
+          {"MN_REDIS_HA_MODE", "unknown"}
+        ] do
+      System.put_env(key, value)
+      assert_raise ArgumentError, ~r/#{key}/, &Config.validate!/0
+      System.put_env(key, Map.fetch!(settings, key))
+    end
+
+    System.put_env("MN_REDIS_HA_MODE", "single")
+    System.put_env("MN_REDIS_URL", "http://127.0.0.1:6379")
+    assert_raise ArgumentError, ~r/MN_REDIS_URL/, &Config.validate!/0
+  end
+
+  test "startup rejects invalid queue watermarks, capacity ratios, and execution profiles" do
+    settings = %{
+      "MN_DEFAULT_MAX_AGENT_QUEUE_DEPTH" => "20",
+      "MN_DEFAULT_AGENT_QUEUE_HIGH_WATERMARK" => "15",
+      "MN_DEFAULT_AGENT_QUEUE_LOW_WATERMARK" => "5",
+      "MN_MAX_CPU_LOAD_RATIO" => "1.5",
+      "MN_MAX_MEMORY_USED_RATIO" => "0.75",
+      "MN_TERMINAL_JOB_TTL_SECONDS" => "0",
+      "MN_RELIABILITY_STRATEGY" => "auto",
+      "MN_EXECUTION_PROFILES_JSON" => "{}"
+    }
+
+    for {key, value} <- settings, do: override_env(key, value)
+    assert :ok = Config.validate!()
+
+    for {key, value} <- [
+          {"MN_DEFAULT_AGENT_QUEUE_HIGH_WATERMARK", "21"},
+          {"MN_DEFAULT_AGENT_QUEUE_LOW_WATERMARK", "16"},
+          {"MN_MAX_CPU_LOAD_RATIO", "0"},
+          {"MN_MAX_CPU_LOAD_RATIO", "invalid"},
+          {"MN_MAX_MEMORY_USED_RATIO", "1.01"},
+          {"MN_TERMINAL_JOB_TTL_SECONDS", "-1"},
+          {"MN_RELIABILITY_STRATEGY", "fixed"},
+          {"MN_EXECUTION_PROFILES_JSON", "[]"},
+          {"MN_EXECUTION_PROFILES_JSON", "{"}
+        ] do
+      System.put_env(key, value)
+      assert_raise ArgumentError, ~r/#{key}/, &Config.validate!/0
+      System.put_env(key, Map.fetch!(settings, key))
     end
   end
 

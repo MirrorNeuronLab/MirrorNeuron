@@ -370,6 +370,49 @@ defmodule MirrorNeuron.Cluster.NodeStateTest do
     assert advertised["profiles"] == []
   end
 
+  test "a joining node becomes eligible only after its coordination store recovers" do
+    node = "recovering@lab"
+
+    assert {:ok, _} =
+             NodeState.mark(node, "joining", %{
+               "coordination_store_blocked" => true,
+               "scheduling_eligible" => false
+             })
+
+    assert {:ok, blocked} =
+             NodeState.mark_connected(node, %{"coordination_store" => %{"healthy" => false}})
+
+    assert blocked["status"] == "joining"
+    refute NodeState.schedulable?(node)
+
+    assert {:ok, recovered} =
+             NodeState.mark_connected(node, %{"coordination_store" => %{"healthy" => true}})
+
+    assert recovered["status"] == "healthy"
+    assert recovered["coordination_store_blocked"] == false
+    assert NodeState.schedulable?(node)
+  end
+
+  test "profile health updates only add ready profiles to the available set" do
+    node = "profile-node@lab"
+
+    assert {:ok, %{"profiles" => ["gpu"], "profile_health" => %{"gpu" => gpu_health}}} =
+             NodeState.mark_profile_health(node, "gpu", "healthy")
+
+    assert gpu_health == %{"status" => "healthy"}
+
+    assert {:ok, %{"profiles" => ["cpu", "gpu"]}} =
+             NodeState.mark_profile_health(node, "cpu", "healthy")
+
+    assert {:ok, %{"profiles" => ["cpu"], "profile_health" => health}} =
+             NodeState.mark_profile_health(node, "gpu", "unhealthy", %{
+               "reason" => "device unavailable"
+             })
+
+    assert health["gpu"] == %{"status" => "unhealthy", "reason" => "device unavailable"}
+    assert health["cpu"] == %{"status" => "healthy"}
+  end
+
   test "direct node monitor marks preserve operator disconnect until explicitly cleared" do
     assert {:ok, _state} =
              NodeState.mark("node-d@lab", "disconnected", %{

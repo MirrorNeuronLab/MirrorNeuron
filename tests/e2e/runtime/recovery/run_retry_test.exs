@@ -2,8 +2,10 @@ defmodule MirrorNeuron.Runtime.RunRetryIntegrationTest do
   use ExUnit.Case, async: false
   alias MirrorNeuron.{Manifest, Message}
   alias MirrorNeuron.Artifacts.{SharedStorage, StagedArtifact}
+  alias MirrorNeuron.Grpc.Handlers.Job
   alias MirrorNeuron.Persistence.RedisStore
   alias MirrorNeuron.Runtime.{RunRetry, WorkflowLedger}
+  alias Mirrorneuron.Job.V1.{PlanRunRetryRequest, RetryRunRequest}
 
   defmodule RetryRunner do
     def run(payload, config, opts) do
@@ -187,6 +189,39 @@ defmodule MirrorNeuron.Runtime.RunRetryIntegrationTest do
 
     assert {:ok, retained} = RedisStore.fetch_run_checkpoint(ctx.id)
     assert retained == ctx.checkpoint
+  end
+
+  test "retry RPC distinguishes malformed overrides and a stale valid retry plan", %{id: id} do
+    plan = %PlanRunRetryRequest{run_id: id, version: 1}
+    assert %{result_json: body} = Job.plan_run_retry(plan, nil)
+
+    assert %{"eligible" => true, "preserved_steps" => ["done"], "checkpoint_revision" => revision} =
+             Jason.decode!(body)
+
+    error =
+      assert_raise GRPC.RPCError, fn ->
+        Job.plan_run_retry(%{plan | configuration_overrides_json: "[]"}, nil)
+      end
+
+    assert error.status == GRPC.Status.invalid_argument()
+
+    retry = %RetryRunRequest{
+      run_id: id,
+      expected_attempt: 2,
+      checkpoint_revision: revision,
+      idempotency_key: "wrong-attempt",
+      version: 1
+    }
+
+    error = assert_raise GRPC.RPCError, fn -> Job.retry_run(retry, nil) end
+    assert error.status == GRPC.Status.failed_precondition()
+
+    error =
+      assert_raise GRPC.RPCError, fn ->
+        Job.retry_run(%{retry | configuration_overrides_json: "["}, nil)
+      end
+
+    assert error.status == GRPC.Status.invalid_argument()
   end
 
   test "a staged dependency skip reopens through the public retry contract", ctx do

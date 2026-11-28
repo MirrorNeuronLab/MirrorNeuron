@@ -22,6 +22,9 @@ defmodule MirrorNeuron.RuntimeFlowCase do
   using do
     quote do
       import MirrorNeuron.RuntimeFlowCase
+
+      @moduletag :durable_flow
+      @moduletag skip: is_nil(MirrorNeuron.RuntimeFlowCase.redis_url())
     end
   end
 
@@ -58,7 +61,7 @@ defmodule MirrorNeuron.RuntimeFlowCase do
       end
     end)
 
-    url = System.fetch_env!("MN_FLOW_REDIS_URL")
+    url = redis_url()
     System.put_env("MN_REDIS_URL", url)
     System.put_env("MN_REDIS_HA_MODE", "standalone")
     System.put_env("MN_REDIS_NAMESPACE", "flow-test-#{System.unique_integer([:positive])}")
@@ -96,6 +99,12 @@ defmodule MirrorNeuron.RuntimeFlowCase do
     start_supervised!(MirrorNeuron.Persistence.ProtectedRedis)
     start_supervised!({Registry, keys: :duplicate, name: MirrorNeuron.Runtime.SignalRegistry})
     :ok
+  end
+
+  def redis_url do
+    if Process.whereis(MirrorNeuron.Supervisor) == nil do
+      System.get_env("MN_FLOW_REDIS_URL") || System.get_env("MN_REDIS_URL")
+    end
   end
 
   setup do

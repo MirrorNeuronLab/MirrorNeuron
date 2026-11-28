@@ -231,6 +231,12 @@ defmodule MirrorNeuron.RuntimeFixtures.Helpers do
   def restore_system_env(key, nil), do: System.delete_env(key)
   def restore_system_env(key, value), do: System.put_env(key, value)
 
+  def override_env(key, value) do
+    previous = System.get_env(key)
+    System.put_env(key, value)
+    on_exit(fn -> restore_system_env(key, previous) end)
+  end
+
   def deploy_manifest(input, opts) do
     MirrorNeuron.deploy_manifest(flow_manifest(input), opts)
   end

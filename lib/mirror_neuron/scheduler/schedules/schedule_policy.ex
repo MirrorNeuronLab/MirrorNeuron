@@ -367,7 +367,7 @@ defmodule MirrorNeuron.Runtime.SchedulePolicy do
       if DateTime.compare(dt, now_dt) == :gt do
         {:halt, {acc, dt}}
       else
-        next_iso = next_run_at(schedule, DateTime.add(dt, 60, :second))
+        next_iso = next_run_at(schedule, dt)
         next_dt = parse_datetime(next_iso)
         {:cont, {[dt | acc], next_dt || DateTime.add(now_dt, 1, :second)}}
       end

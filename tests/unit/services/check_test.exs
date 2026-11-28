@@ -6,6 +6,14 @@ defmodule MirrorNeuron.ServiceCheckTest do
   defmodule HealthServer do
     use GRPC.Server, service: Grpc.Health.V1.Health.Service
 
+    def check(%{service: "draining"}, _stream) do
+      %Grpc.Health.V1.HealthCheckResponse{status: :NOT_SERVING}
+    end
+
+    def check(%{service: "missing"}, _stream) do
+      raise GRPC.RPCError, status: :not_found, message: "service is not registered"
+    end
+
     def check(_request, _stream) do
       %Grpc.Health.V1.HealthCheckResponse{status: :SERVING}
     end
@@ -203,6 +211,59 @@ defmodule MirrorNeuron.ServiceCheckTest do
     assert_eventually(fn ->
       process_links() == links_before
     end)
+  end
+
+  test "responding gRPC endpoints still fail health checks when not serving" do
+    {:ok, _pid, port} = GRPC.Server.start(HealthServer, 0, ip: {127, 0, 0, 1})
+    on_exit(fn -> GRPC.Server.stop(HealthServer) end)
+
+    for {service, message} <- [{"draining", "NOT_SERVING"}, {"missing", "not registered"}] do
+      check = %{"name" => service, "type" => "grpc", "service" => service, "timeout_ms" => 1_000}
+
+      report =
+        ServiceCheck.check_service(%{
+          "name" => "grpc-health",
+          "address" => "127.0.0.1",
+          "port" => port,
+          "checks" => [check]
+        })
+
+      assert %{"status" => "critical", "checks" => [%{"status" => "critical", "error" => error}]} =
+               report
+
+      assert error =~ message
+    end
+  end
+
+  test "POST health checks can require a specific status and response body" do
+    for {status, text, expected} <- [
+          {201, "ready", "passing"},
+          {503, "ready", "critical"},
+          {201, "drain", "critical"}
+        ] do
+      port =
+        start_http_server(
+          "HTTP/1.1 #{status} Fixture\r\ncontent-length: 5\r\nconnection: close\r\n\r\n#{text}"
+        )
+
+      check = %{
+        "type" => "http",
+        "path" => "health",
+        "method" => "POST",
+        "expected_status" => [201, "204-205"],
+        "body" => "{}",
+        "contains" => "ready",
+        "timeout_ms" => 1_000
+      }
+
+      assert %{"status" => ^expected} =
+               ServiceCheck.check_service(%{
+                 "name" => "http-health",
+                 "address" => "127.0.0.1",
+                 "port" => port,
+                 "checks" => [check]
+               })
+    end
   end
 
   defp start_http_server(response) do

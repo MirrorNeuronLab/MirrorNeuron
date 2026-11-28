@@ -2,6 +2,7 @@ defmodule MirrorNeuron.BlueprintValidationTest do
   use ExUnit.Case, async: false
 
   alias MirrorNeuron.{BlueprintValidation, JobBundle, Manifest}
+  alias MirrorNeuron.BlueprintValidation.Capacity
 
   test "reports unmet cpu gpu memory and disk requirements" do
     manifest = %Manifest{
@@ -34,6 +35,61 @@ defmodule MirrorNeuron.BlueprintValidationTest do
     assert reason =~ "gpu"
     assert reason =~ "memory"
     assert reason =~ "disk"
+  end
+
+  test "capacity combines normalized node reports with legacy byte-based hardware reports" do
+    gibibyte = 1024 * 1024 * 1024
+
+    snapshot = %{
+      nodes: [
+        %{cpu_cores: 4, gpu_count: 2, memory_total_gb: "16.5", disk_available_gb: 80},
+        %{
+          devices: [%{name: "GPU A"}],
+          hardware: %{
+            cpu: %{logical_processors: 8},
+            memory: %{total_bytes: 32 * gibibyte},
+            disk: %{available_bytes: 40 * gibibyte, total_bytes: 64 * gibibyte}
+          }
+        },
+        %{hardware: %{gpu: "Unknown or None", disk: %{total_bytes: 10 * gibibyte}}}
+      ]
+    }
+
+    assert Capacity.capacity(snapshot) == %{
+             cpu_cores: 12.0,
+             gpu_count: 3.0,
+             memory_gb: 48.5,
+             disk_gb: 130.0
+           }
+  end
+
+  test "preflight compares storage and memory requirements after converting size units" do
+    requirements = %{"memory" => "512 MiB", "disk" => "0.5 TiB", "cpu" => %{"cores" => "4"}}
+    manifest = %Manifest{requirements: requirements, metadata: %{}}
+
+    hardware = %{
+      cpu: %{logical_processors: 4},
+      memory: %{total_mb: 512},
+      disk: %{total_mb: 512 * 1024}
+    }
+
+    assert :ok = BlueprintValidation.check_requirements(manifest, hardware)
+
+    assert {:error, "requirements_not_met: " <> json} =
+             BlueprintValidation.check_requirements(
+               manifest,
+               put_in(hardware, [:memory, :total_mb], 256)
+             )
+
+    assert %{
+             "issues" => [
+               %{
+                 "code" => "requirements.memory_insufficient",
+                 "actual" => %{"available" => 0.25},
+                 "expected" => %{"minimum" => 0.5}
+               }
+             ]
+           } = Jason.decode!(json)
   end
 
   test "hard NVIDIA CUDA GPU requirements match one working node strictly" do

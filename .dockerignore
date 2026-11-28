@@ -2,6 +2,7 @@
 .github
 _build
 deps
+native/wasmtime-runner/target
 cover
 doc
 tmp

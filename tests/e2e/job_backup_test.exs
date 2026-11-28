@@ -1,6 +1,8 @@
 defmodule MirrorNeuron.JobBackupTest do
   use ExUnit.Case, async: false
 
+  import MirrorNeuron.RuntimeFixtures.Helpers, only: [override_env: 2]
+
   alias MirrorNeuron.{JobBackup, JobBundle, Manifest}
   alias MirrorNeuron.Persistence.RedisStore
   alias MirrorNeuron.Runtime
@@ -102,6 +104,43 @@ defmodule MirrorNeuron.JobBackupTest do
 
     assert {:error, reason} = JobBackup.export_job(job_id)
     assert reason =~ "embedded mn.workflow/v1 manifest is missing contract, flow, or runtime"
+  end
+
+  test "restore rejects incomplete backup metadata before writing a bundle", %{tmp_dir: tmp_dir} do
+    override_env("MN_TEMP_DIR", tmp_dir)
+
+    backup = %{"schema_version" => JobBackup.schema_version()}
+
+    assert {:error, "backup is missing schema_version"} = JobBackup.restore_job(%{}, %{})
+
+    assert {:error, "unsupported backup schema \"mn.backup.v1\""} =
+             JobBackup.restore_job(%{backup | "schema_version" => "mn.backup.v1"}, %{})
+
+    assert {:error, "backup is missing runtime state"} = JobBackup.restore_job(backup, %{})
+
+    assert {:error, "backup is missing runtime/job.json"} =
+             JobBackup.restore_job(Map.put(backup, "runtime", %{}), %{})
+
+    refute File.exists?(Path.join(tmp_dir, "restored_bundles"))
+  end
+
+  test "restore requires a readable manifest before persisting the clone", %{tmp_dir: tmp_dir} do
+    override_env("MN_TEMP_DIR", tmp_dir)
+
+    backup = %{
+      "schema_version" => JobBackup.schema_version(),
+      "source" => %{"job_id" => "source-backup-job", "blueprint_id" => "source-blueprint"},
+      "runtime" => %{"job" => %{"status" => "paused"}}
+    }
+
+    assert {:ok, before} = RedisStore.list_job_ids()
+
+    assert {:error, "bundle is missing manifest.json"} = JobBackup.restore_job(backup, %{})
+
+    assert {:error, "bundle manifest.json is invalid JSON:" <> _reason} =
+             JobBackup.restore_job(backup, %{"manifest.json" => "{"})
+
+    assert {:ok, ^before} = RedisStore.list_job_ids()
   end
 
   test "restore generates a new paused clone with provenance and rewritten runtime", %{

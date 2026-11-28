@@ -313,6 +313,119 @@ defmodule MirrorNeuron.BlueprintRuntimeTest do
     assert {:ok, [%{"run_id" => ^run_id}]} = MirrorNeuron.list_runs(job)
   end
 
+  test "stale cron windows advance once and paused schedules stay out of automatic dispatch", %{
+    id: id
+  } do
+    MirrorNeuron.RedisStoreCase.suspend_background_schedule_sweeps()
+    job = prepare(id, 1)
+    now = ~U[2030-01-01 12:00:00Z]
+
+    assert {:ok, %{"schedule_id" => schedule_id, "next_run_at" => "2030-01-01T12:01:00Z"}} =
+             MirrorNeuron.create_job_schedule(
+               job,
+               %{"cron" => "* * * * *", "missed_grace_ms" => 1000},
+               now: now
+             )
+
+    late = DateTime.add(now, 90, :second)
+    assert {:ok, %{missed: 1, dispatched: 0}} = ScheduleDispatcher.process_due_schedules(late)
+
+    assert {:ok, %{"counters" => %{"missed" => 1}, "next_run_at" => "2030-01-01T12:02:00Z"}} =
+             MirrorNeuron.get_schedule(schedule_id)
+
+    assert {:ok, %{missed: 0}} = ScheduleDispatcher.process_due_schedules(late)
+    assert {:ok, []} = MirrorNeuron.list_runs(job)
+
+    assert {:ok, %{"status" => "paused"}} = MirrorNeuron.pause_schedule(schedule_id)
+
+    assert {:ok, [%{"schedule_id" => ^schedule_id}]} =
+             MirrorNeuron.list_schedules(kind: "periodic", status: "paused", enabled: false)
+
+    assert {:ok, %{checked: 0, dispatched: 0}} =
+             ScheduleDispatcher.process_due_schedules(DateTime.add(now, 180, :second))
+
+    assert {:ok, []} = MirrorNeuron.list_runs(job)
+    assert {:ok, %{"status" => "active"}} = MirrorNeuron.resume_schedule(schedule_id, now: now)
+
+    assert %{dispatched: 1} =
+             MirrorNeuron.dispatch_schedule(schedule_id, %{"reason" => "manual-review"})
+
+    assert {:ok, [%{"run_id" => _}]} = MirrorNeuron.list_runs(job)
+  end
+
+  test "event schedules filter payloads and deduplicate retries by durable event identity", %{
+    id: id
+  } do
+    job = prepare(id, 1)
+
+    assert {:ok, %{"schedule_id" => schedule}} =
+             MirrorNeuron.create_job_schedule(job, %{
+               "kind" => "event",
+               "prohibit_overlap" => false,
+               "trigger" => %{"event_type" => "input_ready", "filters" => %{"zone" => "north"}}
+             })
+
+    assert {:ok, %{dispatched: 0}} =
+             MirrorNeuron.emit_trigger_event("input_ready", %{"zone" => "south"})
+
+    assert {:ok, %{dispatched: 1, event: %{"event_id" => "ready1"}}} =
+             MirrorNeuron.emit_trigger_event("input_ready", %{"zone" => "north"},
+               event_id: "ready1"
+             )
+
+    assert {:ok, [%{"run_id" => run}]} = MirrorNeuron.list_runs(job)
+
+    assert {:ok, _} =
+             MirrorNeuron.emit_trigger_event("input_ready", %{"zone" => "north"},
+               event_id: "ready1"
+             )
+
+    assert {:ok, [%{"run_id" => ^run}]} = MirrorNeuron.list_runs(job)
+    assert {:ok, %{"active_run_ids" => [^run]}} = MirrorNeuron.get_schedule(schedule)
+
+    assert {:ok, [%{"event_id" => "ready1", "event_type" => "input_ready"}]} =
+             MirrorNeuron.list_trigger_events(limit: 1)
+  end
+
+  test "resource-wait schedules record a bounded retry while the owner is in maintenance", %{
+    id: id
+  } do
+    MirrorNeuron.RedisStoreCase.suspend_background_schedule_sweeps()
+    candidate = prepare(id, 1)
+
+    now = ~U[2030-01-01 12:00:00Z]
+
+    assert {:ok, %{"schedule_id" => schedule}} =
+             MirrorNeuron.create_job_schedule(
+               candidate,
+               %{"kind" => "resource_wait", "retry_interval_ms" => 2_000},
+               now: now
+             )
+
+    assert {:ok, _} = MirrorNeuron.set_node_maintenance(node(), true)
+    assert {:ok, %{blocked: 1, dispatched: 0}} = ScheduleDispatcher.process_due_schedules(now)
+
+    assert {:ok,
+            %{
+              "counters" => %{"blocked" => 1},
+              "last_blocked_reason" => reason,
+              "next_run_at" => next
+            }} = MirrorNeuron.get_schedule(schedule)
+
+    assert is_binary(reason) and reason != ""
+    assert {:ok, next_time, 0} = DateTime.from_iso8601(next)
+    assert DateTime.diff(next_time, now, :millisecond) == 2_000
+    assert {:ok, []} = MirrorNeuron.list_runs(candidate)
+
+    assert {:ok, _} = MirrorNeuron.set_node_maintenance(node(), false)
+
+    assert {:ok, %{dispatched: 1, blocked: 0}} =
+             ScheduleDispatcher.process_due_schedules(next_time)
+
+    assert {:ok, [%{"run_id" => waiting}]} = MirrorNeuron.list_runs(candidate)
+    assert NodeAdmission.claimed?(waiting)
+  end
+
   defp prepare(job, cores, opts \\ []) do
     manifest = %{
       "apiVersion" => "mn.workflow/v1",

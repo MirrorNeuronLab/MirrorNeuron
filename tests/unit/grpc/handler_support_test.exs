@@ -76,6 +76,78 @@ defmodule MirrorNeuron.Grpc.Handlers.SupportTest do
     assert runtime_error(:invalid_job_update).status == GRPC.Status.invalid_argument()
   end
 
+  test "transport errors preserve the distinction between retry, conflict, and missing ownership" do
+    for {status, reasons} <- [
+          {:deadline_exceeded,
+           [{:job_call_timeout, "job", 200}, "owner lookup timed out", "node timeout"]},
+          {:unavailable,
+           [
+             {:job_registry_unavailable, "job", :store_down},
+             {:runtime_lookup_unavailable, "job", :store_down},
+             {:job_call_failed, "job", :owner_lost},
+             {:agent_registry_unavailable, "agent"},
+             {:agent_unavailable, "agent"},
+             :node_admission_unavailable,
+             :mailbox_unavailable
+           ]},
+          {:not_found,
+           [
+             {:job_not_running, "job"},
+             {:agent_not_running, "agent"},
+             {:run_control, "missing"},
+             :mailbox_message_not_found,
+             "worker not running"
+           ]},
+          {:resource_exhausted,
+           [
+             {:retry_later, %{}},
+             {:admission_blocked, %{"blockers" => [%{"resource" => "cpu"}]}},
+             {:run_control, "full"},
+             :mailbox_full,
+             "worker backpressure",
+             "retry later"
+           ]},
+          {:already_exists,
+           [:idempotency_key_reused, :request_conflict, {:run_control, "conflict"}]},
+          {:failed_precondition,
+           [
+             {:run_retry_blocked, "attempt still active"},
+             {:inactive_run, "completed"},
+             :relocation_verification_failed,
+             :mailbox_group_mismatch,
+             :mailbox_request_conflict,
+             :stale_node_reservation,
+             {:resource_requirement_unmet, [%{"code" => "MN_DISK_UNAVAILABLE"}]},
+             {:active_runs, ["run"]},
+             {:service_run_exists, ["run"]},
+             {:service_run_cleanup_failed, "run", "still active"},
+             {:job_bundle_identity_mismatch, "current", "replacement"},
+             "coordination_store_mismatch",
+             "single_node_manifest_spans_multiple_nodes",
+             "job is not paused",
+             "run reached a terminal state"
+           ]},
+          {:invalid_argument,
+           [
+             {:invalid_run_retry, "checkpoint is missing"},
+             {:invalid_live_input, "invalid payload"},
+             :invalid_relocation_request,
+             :invalid_run_control,
+             :invalid_mailbox_request,
+             :invalid_resource_allocation,
+             :invalid_admission_policy,
+             :invalid_page_token,
+             :replacement_requires_service_job,
+             :replacement_run_id_required,
+             :replacement_run_id_must_be_fresh
+           ]},
+          {:internal, ["unexpected execution failure"]}
+        ],
+        reason <- reasons do
+      assert runtime_error(reason).status == apply(GRPC.Status, status, []), inspect(reason)
+    end
+  end
+
   defp runtime_error(reason) do
     assert_raise GRPC.RPCError, fn -> Support.raise_runtime_error!(reason) end
   end

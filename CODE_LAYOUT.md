@@ -125,14 +125,15 @@ export PYTHONPATH="$mn_sdk_root:$mn_sdk_root/packages/common/src:$mn_sdk_root/pa
 mix test tests/e2e/runner/open_shell/handoff tests/unit/block_event_runner_test.exs
 ```
 
-The regular suite skips the durable flow fixtures, which start their own
-supervision tree. Run those separately without starting the application:
+The durable flow fixtures start their own supervision tree. `mn_test` runs them
+with private Redis in the `MirrorNeuron.durable-flows` E2E suite. To run them
+directly against a disposable Redis instance:
 
 ```bash
-MN_FLOW_REDIS_URL="$MN_REDIS_URL" mix test --no-start tests/e2e/runtime/flows
+mix test --no-start tests/e2e/runtime/flows
 ```
 
-Do not set `MN_FLOW_REDIS_URL` for an ordinary application-started `mix test` run.
+The fixture uses `MN_REDIS_URL` and accepts `MN_FLOW_REDIS_URL` as an override.
 The DockerWorker lifecycle tests use Podman. Set `MN_TEST_DOCKER_LIFECYCLE=1`
 with Podman running and the configured image available. Fake runner tests
 do not establish that a live OpenShell gateway or a multi-machine federation

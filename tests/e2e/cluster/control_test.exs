@@ -59,4 +59,44 @@ defmodule MirrorNeuron.Cluster.ControlTest do
 
     assert_received {:rpc_call, :mn1@test, MirrorNeuron.Cluster.Manager, :nodes, [], 1_000}
   end
+
+  test "a disconnected control node fails closed across the runtime facade" do
+    assert Node.list() == []
+    MirrorNeuron.RuntimeFixtures.Helpers.override_env("MN_NODE_ROLE", "control")
+
+    for {operation, args} <- [
+          {:deploy_manifest, [%{}, []]},
+          {:update_deployment, ["deployment", %{}, []]},
+          {:promote_deployment, ["deployment", []]},
+          {:rollback_deployment, ["deployment", []]},
+          {:get_deployment, ["deployment"]},
+          {:list_deployments, [[]]},
+          {:pause_deployment, ["deployment", []]},
+          {:resume_deployment, ["deployment", []]},
+          {:fail_deployment, ["deployment", []]},
+          {:create_job_schedule, ["job", %{}, []]},
+          {:update_schedule, ["schedule", %{}, []]},
+          {:pause_schedule, ["schedule", []]},
+          {:resume_schedule, ["schedule", []]},
+          {:delete_schedule, ["schedule", []]},
+          {:get_schedule, ["schedule"]},
+          {:list_schedules, [[]]},
+          {:dispatch_schedule, ["schedule", %{}, []]},
+          {:emit_trigger_event, ["trigger", %{}, []]},
+          {:list_trigger_events, [[]]},
+          {:inspect_nodes, []},
+          {:reconcile_node, ["mn1@test", []]},
+          {:drain_node, ["mn1@test", []]},
+          {:cancel_node_drain, ["mn1@test", []]},
+          {:set_node_maintenance, ["mn1@test", true, []]},
+          {:node_drain_status, ["mn1@test"]},
+          {:list_services, [[]]},
+          {:resolve_service, ["sample", []]},
+          {:check_services, [[], []]}
+        ] do
+      assert apply(MirrorNeuron, operation, args) ==
+               {:error, "no runtime nodes available in the connected cluster"},
+             "#{operation} attempted to run locally when the runtime was disconnected"
+    end
+  end
 end

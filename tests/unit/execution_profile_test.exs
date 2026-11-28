@@ -36,12 +36,14 @@ defmodule MirrorNeuron.Execution.ProfileTest do
     original_node_profiles = System.get_env("MN_NODE_EXECUTION_PROFILES")
     original_capabilities = System.get_env("MN_NODE_CAPABILITIES")
     original_gpu = System.get_env("MN_NODE_GPU")
+    original_profile_health = System.get_env("MN_EXECUTION_PROFILE_HEALTH_JSON")
 
     on_exit(fn ->
       restore_app_env(:execution_profiles, original_profiles)
       restore_env("MN_NODE_EXECUTION_PROFILES", original_node_profiles)
       restore_env("MN_NODE_CAPABILITIES", original_capabilities)
       restore_env("MN_NODE_GPU", original_gpu)
+      restore_env("MN_EXECUTION_PROFILE_HEALTH_JSON", original_profile_health)
     end)
 
     :ok
@@ -152,6 +154,7 @@ defmodule MirrorNeuron.Execution.ProfileTest do
 
     System.put_env("MN_NODE_EXECUTION_PROFILES", "ready-profile,broken-profile")
     System.put_env("MN_NODE_GPU", "false")
+    System.delete_env("MN_EXECUTION_PROFILE_HEALTH_JSON")
 
     advertisement = Profile.node_advertisement()
 
@@ -159,6 +162,67 @@ defmodule MirrorNeuron.Execution.ProfileTest do
     refute "broken-profile" in advertisement["profiles"]
     assert get_in(advertisement, ["profile_health", "ready-profile", "status"]) == "not_ready"
     assert get_in(advertisement, ["profile_health", "broken-profile", "status"]) == "not_ready"
+  end
+
+  test "SDK health gates advertised profiles and merges capabilities of ready profiles" do
+    Application.put_env(:mirror_neuron, :execution_profiles, %{
+      "cpu-profile" => %{capabilities: ["cpu", "onnx"]},
+      "gpu-profile" => %{capabilities: "gpu, cuda", warmup_command: "prepare"},
+      "unhealthy-profile" => %{capabilities: "unavailable", warmup_command: "prepare"},
+      "unused-profile" => %{capabilities: "unconfigured"}
+    })
+
+    System.put_env(
+      "MN_NODE_EXECUTION_PROFILES",
+      "unknown-profile,gpu-profile,cpu-profile,unhealthy-profile"
+    )
+
+    System.put_env("MN_NODE_CAPABILITIES", "cpu")
+    System.put_env("MN_NODE_GPU", "yes")
+
+    unhealthy = %{"status" => "unhealthy", "reason" => "warmup failed"}
+
+    System.put_env(
+      "MN_EXECUTION_PROFILE_HEALTH_JSON",
+      Jason.encode!(%{
+        "gpu-profile" => %{"status" => "healthy"},
+        "unhealthy-profile" => unhealthy
+      })
+    )
+
+    assert %{
+             "profiles" => ["cpu-profile", "gpu-profile"],
+             "profile_health" => health,
+             "capabilities" => ["cpu", "onnx", "gpu", "cuda"],
+             "gpu" => true
+           } = Profile.node_advertisement()
+
+    assert health["unhealthy-profile"] == unhealthy
+    refute Map.has_key?(health, "unknown-profile")
+    refute Map.has_key?(health, "unused-profile")
+
+    System.put_env("MN_EXECUTION_PROFILE_HEALTH_JSON", "{")
+
+    assert %{"profiles" => ["cpu-profile"], "capabilities" => ["cpu", "onnx"]} =
+             Profile.node_advertisement()
+  end
+
+  test "an unconfigured profile preserves manifest config and is ineligible for placement" do
+    Application.put_env(:mirror_neuron, :execution_profiles, %{})
+
+    assert Profile.apply_to_config(%{profile: :gpu_profile, pool: "local"}) == %{
+             "execution_profile" => "gpu_profile",
+             "profile" => :gpu_profile,
+             "pool" => "local"
+           }
+
+    assert {:error, "execution profile \"gpu_profile\" is not configured"} =
+             Profile.fetch("gpu_profile")
+
+    refute Profile.eligible_node?("gpu_profile", %{
+             "status" => "healthy",
+             "profiles" => ["gpu_profile"]
+           })
   end
 
   test "executor uses profile pool and OpenShell config at runtime" do

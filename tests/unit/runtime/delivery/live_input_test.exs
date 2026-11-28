@@ -73,6 +73,53 @@ defmodule MirrorNeuron.Runtime.LiveInputTest do
     assert reason =~ "too long"
   end
 
+  test "nested array bounds, enums, and numeric ranges are checked before accepting input" do
+    schema = %{
+      "type" => "object",
+      "required" => ["zones"],
+      "properties" => %{
+        "zones" => %{
+          "type" => "array",
+          "maxItems" => 2,
+          "items" => %{
+            "type" => "object",
+            "required" => ["name", "samples"],
+            "properties" => %{
+              "name" => %{"type" => "string", "minLength" => 2},
+              "samples" => %{"type" => "integer", "minimum" => 1, "maximum" => 10},
+              "policy" => %{"enum" => ["low", "high"], "default" => "low"},
+              "comment" => %{"type" => "null", "default" => nil}
+            }
+          }
+        }
+      }
+    }
+
+    zone = %{"name" => "north", "samples" => 5}
+    input = %{"zones" => [zone]}
+
+    assert {:ok,
+            %{
+              "zones" => [
+                %{"name" => "north", "samples" => 5, "policy" => "low", "comment" => nil}
+              ]
+            }} =
+             LiveInput.validate_payload(input, schema)
+
+    for {invalid, error} <- [
+          {%{}, "missing required fields: zones"},
+          {%{"zones" => [zone, zone, zone]}, "zones has too many items"},
+          {%{"zones" => [%{zone | "name" => "A"}]}, "zones[0].name is too short"},
+          {%{"zones" => [%{zone | "samples" => 0}]}, "zones[0].samples is below the minimum"},
+          {%{"zones" => [%{zone | "samples" => 11}]}, "zones[0].samples is above the maximum"},
+          {%{"zones" => [Map.put(zone, "policy", "unknown")]},
+           "zones[0].policy is not an allowed value"}
+        ] do
+      assert {:error, {:invalid_live_input, reason}} = LiveInput.validate_payload(invalid, schema)
+      assert reason =~ error
+    end
+  end
+
   test "declared controls ignore busy downstream models but retain entrypoint admission" do
     contract = run_with_declaration(@declaration)["manifest"]["contract"]
 

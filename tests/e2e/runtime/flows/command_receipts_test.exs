@@ -1,8 +1,6 @@
 defmodule MirrorNeuron.Runtime.FlowsTest.CommandReceiptsTest do
   use MirrorNeuron.RuntimeFlowCase, async: false
 
-  @moduletag skip: is_nil(System.get_env("MN_FLOW_REDIS_URL"))
-
   alias MirrorNeuron.Persistence.RedisStore
   alias MirrorNeuron.Persistence.SignalStore
   alias MirrorNeuron.Runtime.Delivery

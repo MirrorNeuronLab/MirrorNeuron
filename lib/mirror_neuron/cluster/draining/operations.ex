@@ -14,7 +14,7 @@ defmodule MirrorNeuron.Cluster.NodeDrainer.Operations do
     dry_run? = Settings.option(opts, :dry_run, false)
     continue? = Settings.option(opts, :continue, false)
     existing = State.node_state(node_name, opts)
-    existing_drain = Map.get(existing, "drain", %{})
+    existing_drain = existing["drain"] || %{}
     now = Runtime.timestamp()
 
     context = %{
@@ -89,8 +89,7 @@ defmodule MirrorNeuron.Cluster.NodeDrainer.Operations do
     status = if mark_eligible?, do: "healthy", else: "maintenance"
 
     drain =
-      existing
-      |> Map.get("drain", %{})
+      (existing["drain"] || %{})
       |> Map.merge(%{
         "status" => "cancelled",
         "reason" => reason,

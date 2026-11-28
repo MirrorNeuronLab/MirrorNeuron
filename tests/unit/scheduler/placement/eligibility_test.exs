@@ -1,6 +1,61 @@
 defmodule MirrorNeuron.Scheduler.Placement.EligibilityTest do
   use MirrorNeuron.SchedulerCase, async: false
 
+  alias MirrorNeuron.Scheduler.Placement.Eligibility
+
+  test "placement constraints match node fields, platform details and labels" do
+    node = %{
+      "name" => "edge@lab",
+      "status" => "joining",
+      "node_role" => "worker",
+      "gpu" => true,
+      "labels" => %{"zone" => "east"},
+      "profiles" => ["edge"],
+      "capabilities" => ["cuda", "onnx"],
+      "hardware" => %{
+        "platform" => %{"family" => "linux"},
+        "cpu" => %{"architecture" => "arm64"}
+      }
+    }
+
+    requirements = [
+      {"node.unique.name", "=", "edge@lab"},
+      {"node.status", "is", "joining"},
+      {"node.role", "not", "control"},
+      {"node.gpu", "==", "true"},
+      {"execution_profile", "set_contains", "edge"},
+      {"capabilities", "set_contains_all", ["cuda", "onnx"]},
+      {"capabilities", "set_contains_any", ["metal", "cuda"]},
+      {"platform.os", "in", ["linux", "darwin"]},
+      {"cpu.arch", "!=", "x86_64"},
+      {"labels.zone", "is_set", nil},
+      {"labels.tenant", "is_not_set", nil}
+    ]
+
+    constraints =
+      Enum.map(requirements, fn {attribute, operator, value} ->
+        %{"attribute" => attribute, "operator" => operator, "value" => value}
+      end)
+
+    assert Eligibility.constraints_match?(constraints, node)
+    refute Eligibility.constraints_match?(constraints, put_in(node["capabilities"], ["cuda"]))
+    refute Eligibility.constraints_match?(constraints, put_in(node["labels"]["tenant"], "paid"))
+  end
+
+  test "an independently disabled node reports its coordination rejection" do
+    node = %{
+      "status" => "healthy",
+      "scheduling_eligible" => false,
+      "coordination_store_rejection" => "metadata store unavailable"
+    }
+
+    refute Eligibility.schedulable_node?(node)
+    assert Eligibility.unschedulable_reason(node) == "metadata store unavailable"
+
+    assert Eligibility.unschedulable_reason(Map.delete(node, "coordination_store_rejection")) ==
+             "scheduling is disabled"
+  end
+
   test "constraints and GPU requirements filter candidate nodes" do
     {:ok, manifest} =
       load_manifest(%{
