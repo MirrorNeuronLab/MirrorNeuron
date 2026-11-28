@@ -393,6 +393,9 @@ resources are not yet removed. The tombstone is cleared after any reachable
 owner response, preventing later implicit retries of a rejected archive or
 deletion. A confirmed archive immediately updates the submitting Core's
 projection instead of waiting for the next federation sync.
+When a previously unavailable peer answers a health check, Core immediately
+refreshes its owner projections. An earlier failed sync can still be in backoff
+when connectivity returns.
 Owner-forwarded Job creation and bundle replacement use a bounded two-minute
 request deadline for payload persistence and Job data initialization. Ordinary
 reads and metadata-only updates keep the 15-second deadline; connection setup

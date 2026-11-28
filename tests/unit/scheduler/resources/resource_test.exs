@@ -92,6 +92,7 @@ defmodule MirrorNeuron.ResourceTest do
       [
         %{
           "name" => "mn1@127.0.0.1",
+          "volumes" => %{},
           "hardware" => %{
             "platform" => %{"os" => "darwin", "os_name" => %{"invalid" => true}},
             "cpu" => %{"logical_processors" => 8},
@@ -205,6 +206,7 @@ defmodule MirrorNeuron.ResourceTest do
                "name" => "mn1@127.0.0.1",
                "cpu_cores" => 8,
                "gpu_count" => 1,
+               "host_paths" => [],
                "platform" => platform
              }
            ] =

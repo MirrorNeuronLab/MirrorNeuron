@@ -142,12 +142,19 @@ defmodule MirrorNeuron.Cluster.FederationMonitor do
               if mark_result_ok?(state.registry.mark_available(name)), do: true, else: :unknown
             end
 
-          put_in(state.peers[name], %{
-            peer
-            | failures: 0,
-              available: available,
-              last_success: DateTime.utc_now()
-          })
+          updated =
+            put_in(state.peers[name], %{
+              peer
+              | failures: 0,
+                available: available,
+                last_success: DateTime.utc_now()
+            })
+
+          # A confirmed recovery invalidates the offline projection retry timer.
+          # start_task keeps an already-running sync for this peer.
+          if available == true and (peer.available == false or registered_available == false),
+            do: start_task(updated, name, :sync),
+            else: updated
 
         {:probe, error} ->
           failures = peer.failures + 1

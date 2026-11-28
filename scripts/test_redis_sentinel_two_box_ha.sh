@@ -170,8 +170,8 @@ ensure_remote_port_free() {
   local port="$1"
   local label="$2"
 
-  if ssh_remote "nc -z 127.0.0.1 '$port' >/dev/null 2>&1"; then
-    echo "$label port on remote 127.0.0.1:$port is already in use" >&2
+  if ssh_remote "nc -z '$REMOTE_IP' '$port' >/dev/null 2>&1"; then
+    echo "$label port on remote $REMOTE_IP:$port is already in use" >&2
     exit 1
   fi
 }
@@ -216,8 +216,8 @@ if [ "$REMOTE_NETWORK" = "auto" ]; then
   fi
 fi
 
-ensure_port_free 127.0.0.1 "$REDIS_PORT" "local Redis"
-ensure_port_free 127.0.0.1 "$SENTINEL_PORT" "local Sentinel"
+ensure_port_free "$LOCAL_IP" "$REDIS_PORT" "local Redis"
+ensure_port_free "$LOCAL_IP" "$SENTINEL_PORT" "local Sentinel"
 ensure_remote_port_free "$REDIS_PORT" "Redis"
 ensure_remote_port_free "$SENTINEL_PORT" "Sentinel"
 
@@ -230,14 +230,42 @@ LOCAL_SENTINEL="$RUN_ID-local-sentinel"
 REMOTE_REDIS="$RUN_ID-remote-redis"
 REMOTE_SENTINEL="$RUN_ID-remote-sentinel"
 LOCAL_REDIS_ANNOUNCE_IP="$LOCAL_IP"
+auth_dir=""
+remote_auth_dir=""
 
 cleanup() {
   podman rm -f "$LOCAL_REDIS" "$LOCAL_SENTINEL" >/dev/null 2>&1 || true
   ssh_remote "podman rm -f '$REMOTE_REDIS' '$REMOTE_SENTINEL' >/dev/null 2>&1 || true" >/dev/null 2>&1 || true
+  if [ -n "$auth_dir" ]; then
+    rm -rf -- "$auth_dir/runtime"
+    rm -f -- "$auth_dir/config.json" "$auth_dir/redis.env"
+    rmdir "$auth_dir"
+  fi
+  if [ -n "$remote_auth_dir" ]; then
+    ssh_remote "rm -f -- '$remote_auth_dir/config.json' '$remote_auth_dir/redis.env' && rmdir '$remote_auth_dir'"
+  fi
 }
 
 trap cleanup EXIT
 cleanup
+
+auth_dir="$(mktemp -d "${TMPDIR:-/tmp}/mn-redis-two-box.XXXXXXXX")"
+export MN_HOME="$auth_dir/runtime"
+mkdir -m 700 "$MN_HOME"
+remote_auth_dir="$(ssh_remote 'mktemp -d /tmp/mn-redis-two-box.XXXXXXXX')"
+export REDISCLI_AUTH
+REDISCLI_AUTH="$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')"
+printf 'REDISCLI_AUTH=%s\n' "$REDISCLI_AUTH" >"$auth_dir/redis.env"
+ssh_remote "umask 077; cat >'$remote_auth_dir/redis.env'" <"$auth_dir/redis.env"
+if [ "$REDIS_IMAGE" = "docker.io/library/redis:7" ]; then
+  # Public fixture images do not need the developer's private registry helpers.
+  printf '%s\n' '{"auths":{}}' >"$auth_dir/config.json"
+  ssh_remote "cat >'$remote_auth_dir/config.json'" <"$auth_dir/config.json"
+  if [ -z "${REGISTRY_AUTH_FILE:-}" ]; then
+    export REGISTRY_AUTH_FILE="$auth_dir/config.json" DOCKER_CONFIG="$auth_dir"
+  fi
+  remote_path="$remote_path export REGISTRY_AUTH_FILE=\${REGISTRY_AUTH_FILE:-'$remote_auth_dir/config.json'};"
+fi
 
 echo "Starting two-box Redis Sentinel HA smoke"
 echo "  local:  $LOCAL_IP"
@@ -249,20 +277,20 @@ echo "  initial primary: $INITIAL_PRIMARY"
 
 start_local_redis() {
   if [ "$1" = "replica" ]; then
-    podman run -d --name "$LOCAL_REDIS" \
-      -p "0.0.0.0:${REDIS_PORT}:6379" \
+    podman run -d --env-file "$auth_dir/redis.env" --name "$LOCAL_REDIS" \
+      -p "${LOCAL_IP}:${REDIS_PORT}:6379" \
       "$REDIS_IMAGE" \
-      redis-server --port 6379 --save "" --appendonly no \
-      --protected-mode no \
+      sh -c 'exec redis-server --requirepass "$REDISCLI_AUTH" --masterauth "$REDISCLI_AUTH" "$@"' redis --port 6379 --save "" --appendonly no \
+      --protected-mode yes \
       --replicaof "$REMOTE_IP" "$REDIS_PORT" \
       --replica-announce-ip "$LOCAL_REDIS_ANNOUNCE_IP" \
       --replica-announce-port "$REDIS_PORT" >/dev/null
   else
-    podman run -d --name "$LOCAL_REDIS" \
-      -p "0.0.0.0:${REDIS_PORT}:6379" \
+    podman run -d --env-file "$auth_dir/redis.env" --name "$LOCAL_REDIS" \
+      -p "${LOCAL_IP}:${REDIS_PORT}:6379" \
       "$REDIS_IMAGE" \
-      redis-server --port 6379 --save "" --appendonly no \
-      --protected-mode no \
+      sh -c 'exec redis-server --requirepass "$REDISCLI_AUTH" --masterauth "$REDISCLI_AUTH" "$@"' redis --port 6379 --save "" --appendonly no \
+      --protected-mode yes \
       --replica-announce-ip "$LOCAL_REDIS_ANNOUNCE_IP" \
       --replica-announce-port "$REDIS_PORT" >/dev/null
   fi
@@ -271,23 +299,25 @@ start_local_redis() {
 start_remote_redis() {
   local mode="$1"
   local port="6379"
-  local network_args="-p '0.0.0.0:${REDIS_PORT}:6379'"
+  local network_args="-p '${REMOTE_IP}:${REDIS_PORT}:6379'"
   local replica_args=""
+  local bind_args=""
 
   if [ "$REMOTE_NETWORK" = "host" ]; then
     port="$REDIS_PORT"
     network_args="--network host"
+    bind_args="--bind 127.0.0.1 '$REMOTE_IP'"
   fi
 
   if [ "$mode" = "replica" ]; then
     replica_args="--replicaof '$LOCAL_IP' '$REDIS_PORT'"
   fi
 
-  ssh_remote "podman run -d --name '$REMOTE_REDIS' \
+  ssh_remote "podman run -d --env-file '$remote_auth_dir/redis.env' --name '$REMOTE_REDIS' \
     $network_args \
     '$REDIS_IMAGE' \
-    redis-server --port '$port' --save '' --appendonly no \
-    --protected-mode no \
+    sh -c 'exec redis-server --requirepass \"\$REDISCLI_AUTH\" --masterauth \"\$REDISCLI_AUTH\" \"\$@\"' redis $bind_args --port '$port' --save '' --appendonly no \
+    --protected-mode yes \
     $replica_args \
     --replica-announce-ip '$REMOTE_IP' --replica-announce-port '$REDIS_PORT'" >/dev/null
 }
@@ -316,19 +346,22 @@ else
   start_local_redis replica
 fi
 
-podman run -d --name "$LOCAL_SENTINEL" \
+podman run -d --env-file "$auth_dir/redis.env" --name "$LOCAL_SENTINEL" \
   --add-host=host.containers.internal:host-gateway \
-  -p "0.0.0.0:${SENTINEL_PORT}:26379" \
+  -p "${LOCAL_IP}:${SENTINEL_PORT}:26379" \
   "$REDIS_IMAGE" \
   sh -c "cat >/tmp/sentinel.conf <<EOF
 port 26379
 bind 0.0.0.0
-protected-mode no
+protected-mode yes
+requirepass \$REDISCLI_AUTH
+sentinel sentinel-pass \$REDISCLI_AUTH
 sentinel resolve-hostnames yes
 sentinel announce-hostnames yes
 sentinel announce-ip $LOCAL_IP
 sentinel announce-port $SENTINEL_PORT
 sentinel monitor $MASTER_NAME $PRIMARY_IP $REDIS_PORT 1
+sentinel auth-pass $MASTER_NAME \$REDISCLI_AUTH
 sentinel down-after-milliseconds $MASTER_NAME 1000
 sentinel failover-timeout $MASTER_NAME 10000
 sentinel parallel-syncs $MASTER_NAME 1
@@ -337,32 +370,38 @@ redis-server /tmp/sentinel.conf --sentinel" >/dev/null
 
 if [ "$INITIAL_PRIMARY" = "local" ]; then
   if [ "$REMOTE_NETWORK" = "host" ]; then
-    ssh_remote "podman run -d --name '$REMOTE_SENTINEL' \
+    ssh_remote "podman run -d --env-file '$remote_auth_dir/redis.env' --name '$REMOTE_SENTINEL' \
       --network host \
       '$REDIS_IMAGE' \
       sh -c 'cat >/tmp/sentinel.conf <<EOF
 port $SENTINEL_PORT
-bind 0.0.0.0
-protected-mode no
+bind 127.0.0.1 $REMOTE_IP
+protected-mode yes
+requirepass \$REDISCLI_AUTH
+sentinel sentinel-pass \$REDISCLI_AUTH
 sentinel announce-ip $REMOTE_IP
 sentinel announce-port $SENTINEL_PORT
 sentinel monitor $MASTER_NAME $PRIMARY_IP $REDIS_PORT 1
+sentinel auth-pass $MASTER_NAME \$REDISCLI_AUTH
 sentinel down-after-milliseconds $MASTER_NAME 1000
 sentinel failover-timeout $MASTER_NAME 10000
 sentinel parallel-syncs $MASTER_NAME 1
 EOF
 redis-server /tmp/sentinel.conf --sentinel'" >/dev/null
   else
-    ssh_remote "podman run -d --name '$REMOTE_SENTINEL' \
-      -p '0.0.0.0:${SENTINEL_PORT}:26379' \
+    ssh_remote "podman run -d --env-file '$remote_auth_dir/redis.env' --name '$REMOTE_SENTINEL' \
+      -p '${REMOTE_IP}:${SENTINEL_PORT}:26379' \
       '$REDIS_IMAGE' \
       sh -c 'cat >/tmp/sentinel.conf <<EOF
 port 26379
 bind 0.0.0.0
-protected-mode no
+protected-mode yes
+requirepass \$REDISCLI_AUTH
+sentinel sentinel-pass \$REDISCLI_AUTH
 sentinel announce-ip $REMOTE_IP
 sentinel announce-port $SENTINEL_PORT
 sentinel monitor $MASTER_NAME $PRIMARY_IP $REDIS_PORT 1
+sentinel auth-pass $MASTER_NAME \$REDISCLI_AUTH
 sentinel down-after-milliseconds $MASTER_NAME 1000
 sentinel failover-timeout $MASTER_NAME 10000
 sentinel parallel-syncs $MASTER_NAME 1
@@ -428,15 +467,16 @@ for _attempt in {1..30}; do
 done
 
 export MN_REDIS_HA_MODE="sentinel"
+export MN_REDIS_PASSWORD="$REDISCLI_AUTH" MN_REDIS_SENTINEL_PASSWORD="$REDISCLI_AUTH"
 if [ "$INITIAL_PRIMARY" = "remote" ]; then
-  export MN_REDIS_SENTINELS="127.0.0.1:${SENTINEL_PORT}"
+  export MN_REDIS_SENTINELS="${LOCAL_IP}:${SENTINEL_PORT}"
 else
-  export MN_REDIS_SENTINELS="127.0.0.1:${SENTINEL_PORT},${REMOTE_IP}:${SENTINEL_PORT}"
+  export MN_REDIS_SENTINELS="${LOCAL_IP}:${SENTINEL_PORT},${REMOTE_IP}:${SENTINEL_PORT}"
 fi
 export MN_REDIS_SENTINEL_MASTER="$MASTER_NAME"
 export MN_REDIS_URL="redis://${PRIMARY_IP}:${REDIS_PORT}/0"
 if [ "$INITIAL_PRIMARY" = "remote" ]; then
-  export MN_REDIS_SENTINEL_HOST_MAP="host.containers.internal=127.0.0.1"
+  export MN_REDIS_SENTINEL_HOST_MAP="host.containers.internal=${LOCAL_IP}"
 fi
 export MN_REDIS_DB="0"
 export MN_REDIS_NAMESPACE="redis_2box_$RUN_ID"

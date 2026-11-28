@@ -65,14 +65,18 @@ defmodule MirrorNeuron.Runtime.StableJob.Queries do
 
   def list_runs_page(job_id, opts \\ []) do
     with {:ok, runs} <- list_runs(job_id) do
-      Page.paginate(
-        runs,
-        opts,
-        "job-runs:#{job_id}",
-        %{"job_id" => job_id},
-        &{&1["submitted_at"] || &1["started_at"] || "", &1["run_id"] || ""}
-      )
+      paginate_runs(runs, job_id, opts)
     end
+  end
+
+  def paginate_runs(runs, job_id, opts) do
+    Page.paginate(
+      runs,
+      opts,
+      "job-runs:#{job_id}",
+      %{"job_id" => job_id},
+      &{&1["submitted_at"] || &1["started_at"] || "", &1["run_id"] || ""}
+    )
   end
 
   defp normalize_run(run, job_id, run_id) do

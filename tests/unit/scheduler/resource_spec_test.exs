@@ -3,6 +3,15 @@ defmodule MirrorNeuron.ResourceSpecTest do
 
   alias MirrorNeuron.ResourceSpec
 
+  test "distinguishes advertised host paths from structured volume inventory" do
+    hardware = %{"host_paths" => ["/srv/shared", %{"source" => "/inventory"}, " "]}
+    node = %{"volumes" => %{}, "volume_paths" => "/srv/data, /srv/shared"}
+
+    assert ResourceSpec.normalize_node_host_paths(node, hardware) == ["/srv/data", "/srv/shared"]
+    assert ResourceSpec.normalize_node_host_paths(%{"volumes" => %{"disk" => %{}}}) == []
+    assert ResourceSpec.normalize_node_host_paths(%{"volumes" => ["/legacy"]}) == ["/legacy"]
+  end
+
   test "normalizes the current rich resource request" do
     spec =
       ResourceSpec.normalize_request(%{

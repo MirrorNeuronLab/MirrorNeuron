@@ -57,7 +57,12 @@ defmodule MirrorNeuron.Cluster.FederationMonitorTest do
       if result == :ok, do: :ok, else: {:error, result}
     end
 
-    monitor = start_monitor(supervisor, probe, fn _ -> {:ok, %{}} end)
+    sync = fn _ ->
+      send(test_pid, :projection_sync)
+      {:error, :unavailable}
+    end
+
+    monitor = start_monitor(supervisor, probe, sync)
 
     for attempt <- 1..3 do
       send(monitor, :sync)
@@ -70,6 +75,8 @@ defmodule MirrorNeuron.Cluster.FederationMonitorTest do
     end
 
     assert_receive {:marked_unavailable, "mirror_neuron@peer"}
+    assert_receive :projection_sync
+    await_sync_failures(monitor, 1)
 
     RegistryStub.put_availability(true)
     send(monitor, :sync)
@@ -78,6 +85,7 @@ defmodule MirrorNeuron.Cluster.FederationMonitorTest do
 
     send(monitor, :sync)
     assert_receive {:probe_result, :ok}
+    assert_receive :projection_sync
     assert_receive {:marked_available, "mirror_neuron@peer"}
     await_failures(monitor, 0)
   end

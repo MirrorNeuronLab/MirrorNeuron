@@ -34,18 +34,27 @@ defmodule MirrorNeuron.ResourceSpec.Inventory do
   def normalize_node_devices(_hardware), do: []
 
   def normalize_node_host_paths(node, hardware \\ %{}) do
-    node_paths =
-      Values.map_get(node, "host_paths") ||
-        Values.map_get(node, "volumes") ||
-        Values.map_get(node, "volume_paths")
+    node_paths = advertised_paths(node, ["host_paths", "volumes", "volume_paths"])
+    hardware_paths = advertised_paths(hardware, ["host_paths", "volume_paths"])
 
-    hardware_paths =
-      Values.map_get(hardware || %{}, "host_paths") ||
-        Values.map_get(hardware || %{}, "volume_paths")
-
-    (Values.list_value(node_paths) ++ Values.list_value(hardware_paths))
+    (node_paths ++ hardware_paths)
     |> Enum.map(&Path.expand/1)
     |> Enum.uniq()
+  end
+
+  defp advertised_paths(source, keys) do
+    Enum.find_value(keys, [], fn key ->
+      case Values.map_get(source, key) do
+        value when is_binary(value) ->
+          Values.list_value(value)
+
+        paths when is_list(paths) ->
+          Enum.filter(paths, &(is_binary(&1) and String.trim(&1) != ""))
+
+        _ ->
+          nil
+      end
+    end)
   end
 
   def normalize_node_runtime_drivers(node, hardware \\ %{}) do
