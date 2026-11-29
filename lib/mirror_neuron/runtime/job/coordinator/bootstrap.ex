@@ -230,8 +230,20 @@ defmodule MirrorNeuron.Runtime.JobCoordinator.Bootstrap do
         {ledger, retry_events, actions} = WorkflowLedger.reconcile(running.workflow_state)
         restored = %{running | workflow_state: ledger}
 
-        case Workflow.apply_workflow_actions(restored, actions) do
-          {:ok, next} -> {:ok, next, events ++ retry_events}
+        auxiliary_entrypoints =
+          Enum.reject(restored.runtime_entrypoints, fn agent ->
+            WorkflowLedger.step_for_agent(ledger, agent)
+          end)
+
+        with :ok <-
+               Messages.seed_initial_entrypoints(%{
+                 restored
+                 | runtime_entrypoints: auxiliary_entrypoints
+               }),
+             {:ok, next} <- Workflow.apply_workflow_actions(restored, actions) do
+          {:ok, next, events ++ retry_events}
+        else
+          {:error, reason} -> {:error, reason, restored}
           {:fail_job, _, reason, failed} -> {:error, reason, failed}
         end
       else

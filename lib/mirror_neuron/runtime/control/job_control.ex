@@ -154,6 +154,15 @@ defmodule MirrorNeuron.Runtime.JobControl do
 
   defp pause_orphaned_active_job_for_resume(job_id, original_reason) do
     case RedisStore.fetch_job(job_id) do
+      {:ok, %{"status" => "paused"} = job} ->
+        if local_recovery_policy?(job) and
+             not MirrorNeuron.Runtime.LocalRecovery.Eligibility.job_runner_alive?(job_id) do
+          release_orphaned_job_lease(job_id, job)
+          :paused
+        else
+          :unchanged
+        end
+
       {:ok, %{"status" => status} = job} when status in ["pending", "running"] ->
         if local_recovery_policy?(job) do
           reason =

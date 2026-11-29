@@ -22,6 +22,16 @@ defmodule MirrorNeuron.Runtime.RunRetryIntegrationTest do
         {:executed, Keyword.fetch!(opts, :agent_id), Map.put(payload, "retry_context", retry)}
       )
 
+      if config["await_auxiliary"] do
+        send(:persistent_term.get({__MODULE__, :test}), {:work_waiting, self()})
+
+        receive do
+          :continue -> :ok
+        after
+          10_000 -> raise "auxiliary service was not started"
+        end
+      end
+
       {:ok,
        %{
          "exit_code" => 0,
@@ -29,6 +39,17 @@ defmodule MirrorNeuron.Runtime.RunRetryIntegrationTest do
          "stderr" => "",
          "logs" => ""
        }}
+    end
+  end
+
+  defmodule AuxiliaryRunner do
+    def run(_payload, _config, opts) do
+      send(
+        :persistent_term.get({RetryRunner, :test}),
+        {:auxiliary_started, Keyword.fetch!(opts, :job_id)}
+      )
+
+      {:ok, %{"exit_code" => 0, "stdout" => "{}", "stderr" => "", "logs" => ""}}
     end
   end
 
@@ -40,7 +61,7 @@ defmodule MirrorNeuron.Runtime.RunRetryIntegrationTest do
       to: MirrorNeuron.Runtime.JobCoordinator.Commands
   end
 
-  setup do
+  setup tags do
     MirrorNeuron.Cluster.Hardware.update_snapshot(MirrorNeuron.Cluster.Hardware.info())
     on_exit(fn -> MirrorNeuron.Cluster.Hardware.clear_snapshot() end)
     :persistent_term.put({RetryRunner, :test}, self())
@@ -81,6 +102,32 @@ defmodule MirrorNeuron.Runtime.RunRetryIntegrationTest do
         "graph" => %{"edges" => []}
       }
     }
+
+    raw =
+      if tags[:auxiliary] do
+        service = %{
+          "node_id" => "camera_service",
+          "agent_type" => "executor",
+          "config" => %{
+            "runner_module" => "MirrorNeuron.Runtime.RunRetryIntegrationTest.AuxiliaryRunner",
+            "idempotent" => true
+          }
+        }
+
+        raw
+        |> Map.update!("entrypoints", &(&1 ++ ["camera_service"]))
+        |> Map.update!("nodes", fn nodes ->
+          Enum.map(nodes, fn
+            %{"node_id" => "work"} = node ->
+              put_in(node, ["config", "await_auxiliary"], true)
+
+            node ->
+              node
+          end) ++ [service]
+        end)
+      else
+        raw
+      end
 
     raw =
       raw
@@ -195,6 +242,93 @@ defmodule MirrorNeuron.Runtime.RunRetryIntegrationTest do
              RedisStore.fetch_job(ctx.id)
 
     refute_receive {:executed, _, _}, 100
+  end
+
+  @tag auxiliary: true
+  test "owner recovery starts auxiliary entrypoints without replaying completed steps", ctx do
+    MirrorNeuron.Runtime.EventBus.subscribe(ctx.id)
+
+    :sys.suspend(MirrorNeuron.Runtime.LocalRecovery)
+
+    try do
+      {:ok, _} = RedisStore.persist_job(ctx.id, Map.put(ctx.job, "status", "running"))
+      assert {:ok, %{action: :started}} = MirrorNeuron.Runtime.LocalRecovery.recover_job(ctx.id)
+    after
+      :sys.resume(MirrorNeuron.Runtime.LocalRecovery)
+    end
+
+    assert_receive {:auxiliary_started, job_id}, 5_000
+    assert job_id == ctx.id
+    assert_receive {:work_waiting, runner}, 5_000
+    refute_receive {:executed, "done", _}, 100
+    send(runner, :continue)
+    assert_receive {:mirror_neuron_event, %{type: :job_completed}}, 10_000
+
+    assert {:ok, recovered} = RedisStore.fetch_job(ctx.id)
+    assert recovered["attempt_id"] == ctx.job["attempt_id"]
+    assert {:ok, checkpoint} = RedisStore.fetch_run_checkpoint(ctx.id)
+    fields = ["status", "attempt_count", "ended_at", "output"]
+
+    assert Map.take(checkpoint["workflow"]["steps"]["done"], fields) ==
+             Map.take(ctx.checkpoint["workflow"]["steps"]["done"], fields)
+  end
+
+  @tag auxiliary: true
+  test "controlled resume acknowledges the restored workflow's readiness generation", ctx do
+    {:ok, _} = RedisStore.persist_job(ctx.id, Map.put(ctx.job, "status", "paused"))
+    MirrorNeuron.Runtime.EventBus.subscribe(ctx.id)
+
+    assert {:ok, _} =
+             MirrorNeuron.Runtime.RunControl.submit(ctx.id, "resume", "resume-checkpoint")
+
+    assert_receive {:work_waiting, runner}, 5_000
+
+    MirrorNeuron.RuntimeFixtures.Helpers.wait_until(
+      fn ->
+        match?(
+          {:ok, %{"status" => "completed"}},
+          MirrorNeuron.Runtime.RunControl.get(ctx.id, "resume-checkpoint")
+        )
+      end,
+      3_000
+    )
+
+    assert {:ok, recovered} = RedisStore.fetch_job(ctx.id)
+    assert recovered["status"] == "running"
+    assert recovered["run_control"]["generation"] == recovered["lifecycle"]["generation"]
+    refute_receive {:executed, "done", _}, 100
+    send(runner, :continue)
+    assert_receive {:mirror_neuron_event, %{type: :job_completed}}, 10_000
+  end
+
+  test "resume during restored input preparation records its startup generation", ctx do
+    opts = [manual_resume: true, job_lease: %{"epoch" => ctx.job["lease_epoch"]}]
+
+    assert {:ok, pending, {:continue, :bootstrap}} =
+             MirrorNeuron.Runtime.JobCoordinator.Bootstrap.init({ctx.id, ctx.manifest, opts})
+
+    assert {:reply, {:ok, "resumed"}, acknowledged} =
+             MirrorNeuron.Runtime.JobCoordinator.Commands.handle_call(
+               {:run_control, :resume, "resume-preparing"},
+               {self(), make_ref()},
+               pending
+             )
+
+    assert acknowledged.status == "pending"
+    assert acknowledged.run_control["generation"] == pending.lifecycle["generation"]
+    assert {:ok, record} = RedisStore.fetch_job(ctx.id)
+    assert record["status"] == "pending"
+    assert record["run_control"]["generation"] == pending.lifecycle["generation"]
+    refute_receive {:executed, _, _}, 100
+
+    ordinary = %{pending | opts: Keyword.delete(opts, :manual_resume)}
+
+    assert {:reply, {:error, "job is not paused"}, ^ordinary} =
+             MirrorNeuron.Runtime.JobCoordinator.Commands.handle_call(
+               :resume,
+               {self(), make_ref()},
+               ordinary
+             )
   end
 
   test "verified retry preserves completed work and duplicate submissions return the same attempt",

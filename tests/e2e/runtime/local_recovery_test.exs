@@ -74,6 +74,45 @@ defmodule MirrorNeuron.Runtime.LocalRecoveryTest do
     RedisStore.delete_job(job_id)
   end
 
+  test "controlled resume reclaims a paused orphan's unexpired fenced lease" do
+    manifest = pause_resume_dag_manifest("paused_orphan_control")
+    assert {:ok, job_id} = run_manifest(manifest, await: false)
+    cleanup_job_on_exit(job_id)
+    wait_until(fn -> running_status?(job_id) end)
+    assert {:ok, "paused"} = MirrorNeuron.pause(job_id)
+    assert {:ok, paused} = MirrorNeuron.inspect_job(job_id)
+    runner = job_runner_pid(job_id)
+    :ok = Horde.DynamicSupervisor.terminate_child(MirrorNeuron.Runtime.JobSupervisor, runner)
+    wait_until(fn -> job_runner_pid(job_id, false) == nil end, 2_000)
+
+    # A process kill leaves its lease in Redis until expiry.
+    owner = paused["lease_owner"]
+    assert {:ok, lease} = RedisStore.acquire_fenced_lease("job:#{job_id}", owner, 60_000)
+
+    assert {:ok, _} =
+             RedisStore.persist_terminal_job(job_id, %{
+               "lease" => lease,
+               "lease_epoch" => lease["epoch"],
+               "lease_owner" => owner
+             })
+
+    assert {:ok, _} = MirrorNeuron.Runtime.RunControl.submit(job_id, "resume", "resume-orphan")
+
+    wait_until(
+      fn ->
+        match?(
+          {:ok, %{"status" => "completed"}},
+          MirrorNeuron.Runtime.RunControl.get(job_id, "resume-orphan")
+        )
+      end,
+      3_000
+    )
+
+    assert {:ok, resumed} = MirrorNeuron.inspect_job(job_id)
+    assert resumed["status"] == "running"
+    assert resumed["lease_epoch"] > lease["epoch"]
+  end
+
   test "manual resume pauses and restarts a running orphaned job after local process loss" do
     manifest = %{
       "manifest_version" => "1.0",

@@ -13,6 +13,11 @@ outside the workflow ledger. A known command failure must not become an automati
 whole-run clean restart. On owner loss, a durable workflow resumes its last
 verified checkpoint. Retry-safe command failures retain their bounded durable delivery retries.
 
+Checkpoint recovery seeds auxiliary entrypoints outside the workflow ledger.
+Completed workflow entrypoints are preserved and unfinished steps resume through
+the ledger. Paused orphan recovery releases the recorded lease before manual
+resume acquires a new fenced lease; it does not automatically unpause the Run.
+
 Archive pauses schedules and durably cancels every active Run under the Job
 start gate, including runs whose coordinator is no longer present. It waits for
 terminal cancellation and retires registered definition resources on their recorded

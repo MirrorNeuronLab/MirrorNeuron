@@ -200,17 +200,14 @@ defmodule MirrorNeuron.Runtime.JobCoordinator.Commands do
     end
   end
 
-  def handle_call(:resume, _from, %{status: "running"} = state) do
-    next =
-      if state.run_control,
-        do: put_in(state.run_control["generation"], state.lifecycle["generation"]),
-        else: state
-
-    case RedisStore.persist_job(next.job_id, Snapshots.job_snapshot(next)) do
-      {:ok, _} -> {:reply, {:ok, "resumed"}, next}
-      {:error, reason} -> {:reply, {:error, reason}, state}
-    end
+  def handle_call(:resume, _from, %{status: "pending"} = state) do
+    if Keyword.get(state.opts, :manual_resume, false),
+      do: acknowledge_recovered_resume(state),
+      else: {:reply, {:error, "job is not paused"}, state}
   end
+
+  def handle_call(:resume, _from, %{status: "running"} = state),
+    do: acknowledge_recovered_resume(state)
 
   def handle_call(:resume, _from, state), do: {:reply, {:error, "job is not paused"}, state}
 
@@ -419,5 +416,17 @@ defmodule MirrorNeuron.Runtime.JobCoordinator.Commands do
         state
       ) do
     {:reply, {:error, "job is #{state.status}"}, state}
+  end
+
+  defp acknowledge_recovered_resume(state) do
+    next =
+      if state.run_control,
+        do: put_in(state.run_control["generation"], state.lifecycle["generation"]),
+        else: state
+
+    case RedisStore.persist_job(next.job_id, Snapshots.job_snapshot(next)) do
+      {:ok, _} -> {:reply, {:ok, "resumed"}, next}
+      {:error, reason} -> {:reply, {:error, reason}, state}
+    end
   end
 end

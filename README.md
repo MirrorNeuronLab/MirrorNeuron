@@ -24,6 +24,11 @@ interrupted step within the same Run and attempt. Core requests a final
 checkpoint on orderly shutdown. Retry-safe command failures retain their
 bounded durable delivery retries.
 
+Checkpoint recovery also starts auxiliary entrypoints outside the workflow
+ledger, so long-running services reconnect while completed workflow steps
+remain preserved. A paused orphan releases its stale ownership lease before
+an explicit resume acquires a new fenced lease.
+
 Archive pauses schedules and durably cancels every active Run under the Job
 start gate, including runs whose coordinator is no longer present. It waits for
 terminal cancellation and retires registered definition resources on their recorded
