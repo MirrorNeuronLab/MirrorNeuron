@@ -19,9 +19,17 @@ defmodule MirrorNeuron.Runtime.JobCoordinator.Commands do
   alias MirrorNeuron.Runtime.JobCoordinator.Workers
   alias MirrorNeuron.Runtime.JobCoordinator.Workflow
   alias MirrorNeuron.Runtime.LiveInput
+  alias MirrorNeuron.Runtime.WorkflowAdmission
   alias MirrorNeuron.Runtime.WorkflowLedger
   alias MirrorNeuron.Scheduler
   alias MirrorNeuron.ServiceRegistry
+
+  def handle_call(:checkpoint_owner_shutdown, _from, %{status: status} = state)
+      when status in ["running", "paused"] do
+    {:reply, Snapshots.persist_retry_checkpoint(state), state}
+  end
+
+  def handle_call(:checkpoint_owner_shutdown, _from, state), do: {:reply, :ok, state}
 
   def handle_call(
         {:workflow_admit_message, agent_id, message},
@@ -29,7 +37,7 @@ defmodule MirrorNeuron.Runtime.JobCoordinator.Commands do
         %{status: "running"} = state
       ) do
     {result, ledger, events} =
-      MirrorNeuron.Runtime.WorkflowAdmission.admit(state.workflow_state, agent_id, message)
+      WorkflowAdmission.admit(state.workflow_state, agent_id, message)
 
     next = %{state | workflow_state: ledger}
     Workflow.publish_workflow_events(next, events)
@@ -38,6 +46,31 @@ defmodule MirrorNeuron.Runtime.JobCoordinator.Commands do
 
   def handle_call({:workflow_admit_message, _agent_id, _message}, _from, state),
     do: {:reply, {:defer, :workflow_owner_not_running}, state}
+
+  def handle_call(
+        {:workflow_source_dispatch, agent, step, attempt, origin},
+        _from,
+        %{status: "running"} = state
+      ) do
+    case WorkflowAdmission.record_dispatch(state.workflow_state, agent, step, attempt, origin) do
+      {:ok, ledger} when ledger == state.workflow_state ->
+        {:reply, :ok, state}
+
+      {:ok, ledger} ->
+        next = %{state | workflow_state: ledger}
+
+        case Snapshots.persist_retry_checkpoint(next) do
+          :ok -> {:reply, :ok, next}
+          {:error, reason} -> {:reply, {:error, {:retry_later, reason}}, state}
+        end
+
+      {:error, _} = error ->
+        {:reply, error, state}
+    end
+  end
+
+  def handle_call({:workflow_source_dispatch, _, _, _, _}, _from, state),
+    do: {:reply, {:error, {:retry_later, :workflow_owner_not_running}}, state}
 
   def handle_call({:workflow_budget, attrs}, _from, %{status: "running"} = state) do
     persist = fn budgets ->

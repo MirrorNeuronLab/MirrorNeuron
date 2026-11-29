@@ -5,7 +5,7 @@ defmodule MirrorNeuron.Runtime.WorkflowAdmissionTest do
 
   alias MirrorNeuron.{Manifest, Message}
   alias MirrorNeuron.Builtins.StepSource
-  alias MirrorNeuron.Runtime.{WorkflowAdmission, WorkflowLedger}
+  alias MirrorNeuron.Runtime.{WorkflowAdmission, WorkflowLedger, WorkflowMessage}
 
   test "a late coordinator reply defers the same delivery and preserves real owner errors" do
     message = Message.new("run", "producer", "consumer", "work", %{})
@@ -36,38 +36,7 @@ defmodule MirrorNeuron.Runtime.WorkflowAdmissionTest do
   end
 
   test "a generated source collects every upstream delivery in one ledger attempt" do
-    definition = %Manifest{
-      flow: %{
-        "steps" => [
-          %{"id" => "left", "run" => "left"},
-          %{"id" => "right", "run" => "right"},
-          %{"id" => "publish", "run" => "publish__start"}
-        ],
-        "graph" => %{
-          "edges" => [
-            %{"from" => "left", "to" => "publish"},
-            %{"from" => "right", "to" => "publish"}
-          ]
-        }
-      }
-    }
-
-    source = %{
-      node_id: "publish__start",
-      agent_type: "step_source",
-      config: %{
-        "step_id" => "publish",
-        "required_upstreams" => ["left", "right"],
-        "fields" => %{
-          "left" => %{"$ref" => "upstream", "step_id" => "left", "path" => ["value"]},
-          "right" => %{"$ref" => "upstream", "step_id" => "right", "path" => ["value"]}
-        },
-        "output_message_type" => "publish_started"
-      }
-    }
-
-    nodes = [source | Enum.map(~w(left right), &%{node_id: &1, config: %{}})]
-    {ledger, []} = WorkflowLedger.new(definition, nodes) |> WorkflowLedger.job_running()
+    {ledger, source, nodes} = generated_join()
     left = boundary("left")
     right = boundary("right")
 
@@ -112,6 +81,125 @@ defmodule MirrorNeuron.Runtime.WorkflowAdmissionTest do
 
     assert {:ok, _, [{:event, :step_source_duplicate_ignored, _}]} =
              StepSource.handle_message(replay, state, %{})
+
+    attempt = Message.headers(admitted_left)["mn.workflow.attempt_id"]
+    origin = WorkflowMessage.effect_origin(admitted_left)
+
+    assert {:ok, ledger} =
+             WorkflowAdmission.record_dispatch(ledger, source.node_id, "publish", attempt, origin)
+
+    assert {:ok, ^ledger} =
+             WorkflowAdmission.record_dispatch(ledger, source.node_id, "publish", attempt, origin)
+
+    assert {:error, :stale_source_dispatch} =
+             WorkflowAdmission.record_dispatch(
+               ledger,
+               source.node_id,
+               "publish",
+               "old-attempt",
+               origin
+             )
+
+    assert {:error, :conflicting_source_dispatch} =
+             WorkflowAdmission.record_dispatch(
+               ledger,
+               source.node_id,
+               "publish",
+               attempt,
+               WorkflowMessage.effect_origin(admitted_right)
+             )
+
+    saved =
+      ledger
+      |> put_in(["steps", "left", "output"], %{"outputs" => %{"value" => "left result"}})
+      |> put_in(["steps", "right", "output"], %{"outputs" => %{"value" => "right result"}})
+
+    assert {:ok, restored} =
+             MirrorNeuron.Runtime.WorkflowRetry.restore(
+               saved,
+               MirrorNeuron.Runtime.timestamp(),
+               nodes
+             )
+
+    {restored, _, [{:redeliver, "publish", "publish__start", retry}]} =
+      WorkflowLedger.reconcile(restored)
+
+    {{:ok, retry}, _, _} = WorkflowAdmission.admit(restored, source.node_id, retry)
+
+    assert Message.headers(retry)["mn.workflow.idempotency_key"] ==
+             Message.headers(admitted_right)["mn.workflow.idempotency_key"]
+
+    {:ok, fresh} = StepSource.init(source)
+    assert {:ok, _, restored_actions} = StepSource.handle_message(retry, fresh, %{})
+
+    assert {:emit, "publish_started", restored_output, _} =
+             Enum.find(restored_actions, &match?({:emit, _, _, _}, &1))
+
+    assert restored_output["outputs"] == output["outputs"]
+
+    worker_message = fn input ->
+      sender = %{job_id: "run", node: source, runtime_context: %{}}
+
+      WorkflowMessage.build(sender, input, "publisher", "publish_started", %{},
+        delivery_key: "1:publish_edge"
+      )
+    end
+
+    original = worker_message.(admitted_left)
+    redelivered = worker_message.(retry)
+    refute Message.id(redelivered) == Message.id(original)
+
+    refute WorkflowMessage.invocation_key(original) ==
+             WorkflowMessage.invocation_key(worker_message.(admitted_right))
+
+    assert WorkflowMessage.invocation_key(redelivered) == WorkflowMessage.invocation_key(original)
+  end
+
+  test "a returning parent cannot open a partial join before or after its ledger trigger is queued" do
+    {ledger, source, nodes} = generated_join()
+    left = boundary("left")
+    right = boundary("right")
+
+    {ledger, _, []} =
+      WorkflowLedger.on_agent_event(
+        ledger,
+        "left",
+        :workflow_step_attempt_completed,
+        Message.body(left)
+      )
+
+    {{:defer, :workflow_dependencies_pending}, saved, [_]} =
+      WorkflowAdmission.admit(ledger, source.node_id, left)
+
+    {:ok, returning} =
+      MirrorNeuron.Runtime.WorkflowRetry.restore(saved, MirrorNeuron.Runtime.timestamp(), nodes)
+
+    assert {:skip, returning, [_]} = WorkflowAdmission.admit(returning, source.node_id, right)
+    right_entry = Message.new("job", "runtime", "right", "init", %{})
+    {{:ok, _}, returning, [_]} = WorkflowAdmission.admit(returning, "right", right_entry)
+
+    {queued, _, [{:redeliver, "publish", "publish__start", trigger}]} =
+      WorkflowLedger.on_agent_event(
+        returning,
+        "right",
+        :workflow_step_attempt_completed,
+        Message.body(right)
+      )
+
+    assert {:skip, queued, [_]} = WorkflowAdmission.admit(queued, source.node_id, right)
+    assert queued["steps"]["publish"]["attempt_count"] == 0
+
+    assert {{:ok, trigger}, active, [_]} =
+             WorkflowAdmission.admit(queued, source.node_id, trigger)
+
+    assert active["steps"]["publish"]["attempt_count"] == 1
+
+    {:ok, fresh} = StepSource.init(source)
+
+    assert {:ok, _, [{:event, :step_source_dispatched, _}, {:emit, _, joined, _}]} =
+             StepSource.handle_message(trigger, fresh, %{})
+
+    assert joined["outputs"] == %{"left" => "left result", "right" => "right result"}
   end
 
   test "a direct stream or collector admits distinct deliveries only at its declared entry" do
@@ -301,6 +389,42 @@ defmodule MirrorNeuron.Runtime.WorkflowAdmissionTest do
       assert {{:error, :missing_workflow_attempt_context}, _, _} =
                WorkflowAdmission.admit(skipped, "fallback", foreign)
     end
+  end
+
+  defp generated_join do
+    definition = %Manifest{
+      flow: %{
+        "steps" => [
+          %{"id" => "left", "run" => "left"},
+          %{"id" => "right", "run" => "right"},
+          %{"id" => "publish", "run" => "publish__start"}
+        ],
+        "graph" => %{
+          "edges" => [
+            %{"from" => "left", "to" => "publish"},
+            %{"from" => "right", "to" => "publish"}
+          ]
+        }
+      }
+    }
+
+    source = %{
+      node_id: "publish__start",
+      agent_type: "step_source",
+      config: %{
+        "step_id" => "publish",
+        "required_upstreams" => ["left", "right"],
+        "fields" => %{
+          "left" => %{"$ref" => "upstream", "step_id" => "left", "path" => ["value"]},
+          "right" => %{"$ref" => "upstream", "step_id" => "right", "path" => ["value"]}
+        },
+        "output_message_type" => "publish_started"
+      }
+    }
+
+    nodes = [source | Enum.map(~w(left right), &%{node_id: &1, config: %{}})]
+    {ledger, []} = WorkflowLedger.new(definition, nodes) |> WorkflowLedger.job_running()
+    {ledger, source, nodes}
   end
 
   defp boundary(step_id) do

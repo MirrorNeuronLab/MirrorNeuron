@@ -53,6 +53,7 @@ defmodule MirrorNeuron.Runtime.WorkflowLedger.Attempts do
       })
       |> WorkflowPreparation.reset()
       |> Map.drop([
+        "source_dispatch_origin",
         "inspection",
         "inspection_retry_used",
         "progress_sequences",

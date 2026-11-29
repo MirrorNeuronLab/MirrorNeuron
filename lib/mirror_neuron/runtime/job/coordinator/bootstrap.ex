@@ -72,7 +72,7 @@ defmodule MirrorNeuron.Runtime.JobCoordinator.Bootstrap do
         WorkflowLedger.new(
           manifest,
           runtime_topology.nodes,
-          if(Keyword.has_key?(opts, :checkpoint_retry), do: existing_job, else: nil),
+          if(MirrorNeuron.Runtime.OwnerCheckpoint.restoring?(opts), do: existing_job, else: nil),
           job_id
         ),
       pending_policy_timers: %{},
@@ -112,7 +112,7 @@ defmodule MirrorNeuron.Runtime.JobCoordinator.Bootstrap do
       attempt_history: Map.get(existing_job || %{}, "attempt_history", []),
       retry_receipts: Map.get(existing_job || %{}, "retry_receipts", %{}),
       workflow_budgets:
-        if(Keyword.has_key?(opts, :checkpoint_retry),
+        if(MirrorNeuron.Runtime.OwnerCheckpoint.restoring?(opts),
           do: Map.get(existing_job || %{}, "workflow_budgets", %{}),
           else: %{}
         ),
@@ -197,7 +197,7 @@ defmodule MirrorNeuron.Runtime.JobCoordinator.Bootstrap do
 
         EventBus.publish(state.job_id, %{
           type: :job_running,
-          mode: "clean_restart",
+          mode: MirrorNeuron.Runtime.OwnerCheckpoint.mode(state.opts),
           attempt: next_state.attempt,
           attempt_started_at: next_state.attempt_started_at,
           restart_reason: next_state.restart_reason,
@@ -225,7 +225,7 @@ defmodule MirrorNeuron.Runtime.JobCoordinator.Bootstrap do
       {ledger, events} = WorkflowLedger.job_running(state.workflow_state)
       running = %{state | status: "running", workflow_state: ledger}
 
-      if Keyword.has_key?(state.opts, :checkpoint_retry) do
+      if MirrorNeuron.Runtime.OwnerCheckpoint.restoring?(state.opts) do
         Snapshots.persist_durable_job_snapshot(running, Snapshots.job_snapshot(running))
         {ledger, retry_events, actions} = WorkflowLedger.reconcile(running.workflow_state)
         restored = %{running | workflow_state: ledger}

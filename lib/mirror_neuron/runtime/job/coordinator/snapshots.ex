@@ -50,12 +50,8 @@ defmodule MirrorNeuron.Runtime.JobCoordinator.Snapshots do
       workflow_budgets: Map.get(state, :workflow_budgets, %{}),
       restart_budget: state.restart_budget,
       restart_reason: state.restart_reason,
-      recovery_mode:
-        if(Keyword.has_key?(state.opts, :checkpoint_retry),
-          do: "checkpoint_retry",
-          else: "clean_restart"
-        ),
-      retry_request: Keyword.get(state.opts, :checkpoint_retry, %{})[:request],
+      recovery_mode: MirrorNeuron.Runtime.OwnerCheckpoint.mode(state.opts),
+      retry_request: MirrorNeuron.Runtime.OwnerCheckpoint.retry_request(state.opts),
       submitted_at: Map.get(state, :submitted_at, Runtime.timestamp()),
       updated_at: Runtime.timestamp(),
       root_agent_ids: state.manifest.entrypoints,
@@ -204,7 +200,7 @@ defmodule MirrorNeuron.Runtime.JobCoordinator.Snapshots do
         "stable_job_id" => Keyword.get(state.opts, :stable_job_id),
         "attempt" => state.attempt,
         "data_generation" => Keyword.get(state.opts, :data_generation),
-        "retry_request" => Keyword.get(state.opts, :checkpoint_retry, %{})[:request],
+        "retry_request" => MirrorNeuron.Runtime.OwnerCheckpoint.retry_request(state.opts),
         "clock_session" => state.clock_session,
         "status" => state.status,
         "updated_at" => Runtime.timestamp()
@@ -236,9 +232,12 @@ defmodule MirrorNeuron.Runtime.JobCoordinator.Snapshots do
         :ok ->
           :ok
 
-        {:error, _} ->
+        {:error, _} = error ->
           Logger.warning("could not persist run retry checkpoint", job_id: state.job_id)
+          error
       end
+    else
+      :ok
     end
   end
 

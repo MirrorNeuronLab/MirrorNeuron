@@ -12,9 +12,15 @@ defmodule MirrorNeuron.Runtime.AttemptController do
   alias MirrorNeuron.Runtime.{LifecyclePolicy, RecoverySafety}
 
   def prepare(job_id, manifest, opts, lease) do
-    case Keyword.get(opts, :checkpoint_retry) do
-      %{} = retry -> MirrorNeuron.Runtime.RunRetry.begin_attempt(job_id, manifest, retry, lease)
-      _ -> prepare_clean_attempt(job_id, manifest, opts, lease)
+    cond do
+      checkpoint = opts[:owner_checkpoint] ->
+        MirrorNeuron.Runtime.OwnerCheckpoint.begin_attempt(job_id, checkpoint, lease)
+
+      retry = opts[:checkpoint_retry] ->
+        MirrorNeuron.Runtime.RunRetry.begin_attempt(job_id, manifest, retry, lease)
+
+      true ->
+        prepare_clean_attempt(job_id, manifest, opts, lease)
     end
   end
 

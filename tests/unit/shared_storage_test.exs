@@ -3,6 +3,26 @@ defmodule MirrorNeuron.Artifacts.SharedStorageTest do
 
   alias MirrorNeuron.Artifacts.SharedStorage
 
+  test "federated definitions transfer verified blobs between private owner stores", %{root: root} do
+    alias MirrorNeuron.Artifacts.{BlobStore, FederatedDefinition}
+    previous = System.get_env("MN_BLOB_STORE_ROOT")
+    on_exit(fn -> restore_env("MN_BLOB_STORE_ROOT", previous) end)
+    System.put_env("MN_BLOB_STORE_ROOT", Path.join(root, "submitter"))
+    assert {:ok, %{sha256: hash}} = BlobStore.put_bytes("test worker payload")
+    manifest = Jason.encode!(%{"payload" => %{"type" => "blob_ref", "sha256" => hash}})
+    assert :ok = FederatedDefinition.transfer(manifest, :publish)
+    shared = Path.join([root, "definition-blobs", BlobStore.relative_path(hash)])
+    assert File.read!(shared) == "test worker payload"
+    System.put_env("MN_BLOB_STORE_ROOT", Path.join(root, "owner"))
+    File.write!(shared, "wrong payload")
+    assert {:error, _} = FederatedDefinition.transfer(manifest, :receive)
+    refute BlobStore.valid?(hash)
+    File.write!(shared, "test worker payload")
+    assert :ok = FederatedDefinition.transfer(manifest, :receive)
+    assert :ok = FederatedDefinition.transfer(manifest, :receive)
+    assert BlobStore.valid?(hash)
+  end
+
   test "a previous attempt cannot overwrite the retry completion marker", %{root: root} do
     submission = Path.join([root, "submissions", "fenced"])
     source = Path.join([submission, "outputs", "user"])

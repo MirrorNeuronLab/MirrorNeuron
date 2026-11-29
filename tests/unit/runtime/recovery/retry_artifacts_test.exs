@@ -69,6 +69,34 @@ defmodule MirrorNeuron.Runtime.RetryArtifactsTest do
     assert %{"error" => _} = RetryArtifacts.capture(ctx.job, ledger, ctx.manifest)
   end
 
+  test "verifies the SDK block result and its nested committed bytes in the physical run", ctx do
+    run = Path.join([ctx.manifest.metadata["mn_storage"]["submission_path"], "outputs/runs/run"])
+
+    reference = fn version, path, body ->
+      File.write!(Path.join(run, path), body)
+
+      %{
+        "version" => version,
+        "type" => "artifact_ref",
+        "kind" => "block_result",
+        "path" => path,
+        "size_bytes" => byte_size(body),
+        "sha256" => :crypto.hash(:sha256, body) |> Base.encode16(case: :lower)
+      }
+    end
+
+    file = reference.("mn.committed_bytes/v1", "sample.bin", <<0, 1, 2>>)
+    result = reference.("mn.committed_json/v1", "result.json", Jason.encode!(%{"output" => file}))
+    ledger = put_in(ctx.ledger, ["steps", "done", "output"], result)
+    captured = RetryArtifacts.capture(ctx.job, ledger, ctx.manifest)
+    refute Map.has_key?(captured, "error")
+    assert {:ok, []} = RetryArtifacts.verify(ctx.job, ledger, ctx.manifest, [], captured)
+    File.write!(Path.join(run, "sample.bin"), <<2, 1, 0>>)
+    assert {:error, _} = RetryArtifacts.verify(ctx.job, ledger, ctx.manifest, [], captured)
+    File.rm!(Path.join(run, "sample.bin"))
+    assert {:error, _} = RetryArtifacts.verify(ctx.job, ledger, ctx.manifest, [], captured)
+  end
+
   test "symlinks cannot replace committed evidence", ctx do
     File.rename!(ctx.evidence, ctx.evidence <> ".original")
     File.ln_s!(ctx.evidence <> ".original", ctx.evidence)

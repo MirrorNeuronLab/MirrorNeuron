@@ -208,12 +208,12 @@ defmodule MirrorNeuron.Cluster.NodeState do
       attrs =
         %{"node_role" => MirrorNeuron.Application.node_role()}
         |> Map.put("hardware", hardware)
-        |> Map.put("admission", admission_advertisement())
         |> Map.put("coordination_store", coordination_store)
         |> Map.put("coordination_store_blocked", not coordination_healthy)
         |> Map.merge(Profile.node_advertisement())
         |> Map.merge(MirrorNeuron.Artifacts.Registry.node_advertisement())
         |> Map.merge(attrs)
+        |> Map.put("admission", admission_advertisement())
         |> Map.update("profiles", [], &(list_value(&1) |> Enum.uniq() |> Enum.sort()))
         |> Map.put_new("operator_disconnect", false)
         |> then(
@@ -245,7 +245,7 @@ defmodule MirrorNeuron.Cluster.NodeState do
     coordination_store.coordination_store_status()
   end
 
-  defp admission_advertisement do
+  def admission_advertisement do
     case MirrorNeuron.Runtime.NodeAdmission.snapshot() do
       {:ok, state} ->
         MirrorNeuron.Runtime.NodeAdmissionState.report(state)

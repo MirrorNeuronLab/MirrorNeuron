@@ -5,26 +5,90 @@ import sys
 from pathlib import Path
 
 from files import VERSION, digest, read, regular, safe, verify
+from published_files import MAX_BYTES, MAX_FILES, common
 from store import resolve
 
 
-def _workflow_references(value):
-    """Yield versioned handoff references in workflow traversal order."""
+def _workflow_references(value, *, application_json=False):
     if isinstance(value, list):
         for child in value:
-            yield from _workflow_references(child)
+            yield from _workflow_references(child, application_json=application_json)
     elif isinstance(value, dict):
-        if value.get("version") == VERSION:
+        if value.get("version") == VERSION or value.get("type") in {
+            "artifact_ref",
+            "block_artifact_bundle",
+        }:
             yield value
             return
-        if set(value) == {"path", "sha256"} or (
-            isinstance(value.get("kind"), str) and isinstance(value.get("path"), str)
-        ):
-            raise ValueError(
-                "unsupported checkpoint artifact reference; require artifact handoff v1"
+        if not application_json and (
+            set(value) == {"path", "sha256"}
+            or (
+                isinstance(value.get("kind"), str)
+                and isinstance(value.get("path"), str)
             )
+        ):
+            raise ValueError("unsupported checkpoint artifact reference")
         for child in value.values():
-            yield from _workflow_references(child)
+            yield from _workflow_references(child, application_json=application_json)
+
+
+def verify_workflow(workflow, run_roots, physical_run):
+    checked = set()
+    total = 0
+
+    def handoff(ref):
+        run = ref["producer"]["run_id"]
+        if run not in run_roots:
+            raise ValueError("cross-run artifact reference")
+        return resolve(run_roots[run] / ".handoff", ref)
+
+    def walk(value, transport, *, application_json=False):
+        nonlocal total
+        for ref in _workflow_references(value, application_json=application_json):
+            if ref.get("type") == "block_artifact_bundle":
+                if (
+                    ref.get("version") != "mn.block_handoff/v1"
+                    or not isinstance(ref.get("files"), list)
+                    or len(ref["files"]) > MAX_FILES
+                ):
+                    raise ValueError("invalid block handoff")
+                files = dict(transport)
+                for item in ref["files"]:
+                    committed, artifact = item["committed"], item["artifact"]
+                    key = common(committed)
+                    if any(
+                        committed[k] != artifact[k] for k in ("sha256", "size_bytes")
+                    ):
+                        raise ValueError("transported artifact identity differs")
+                    files[key] = handoff(artifact)
+                walk([item["committed"] for item in ref["files"]], files)
+                walk(
+                    [ref.get("value"), ref.get("inherited")],
+                    files,
+                    application_json=True,
+                )
+                continue
+            if ref.get("version") == VERSION:
+                identity = digest(ref)
+                if identity not in checked:
+                    handoff(ref)
+                    checked.add(identity)
+                continue
+            key = common(ref)
+            path = transport.get(key)
+            identity = (key, str(path) if path else physical_run)
+            if identity in checked:
+                continue
+            total += ref["size_bytes"]
+            if len(checked) >= MAX_FILES or total > MAX_BYTES:
+                raise ValueError("checkpoint artifact quota exceeded")
+            if path is None:
+                path = verify(run_roots[physical_run], ref)
+            checked.add(identity)
+            if ref["version"] == "mn.committed_json/v1":
+                walk(read(path), transport, application_json=True)
+
+    walk(workflow, {})
 
 
 def inspect(request):
@@ -62,17 +126,7 @@ def inspect(request):
         verify(confined(run_roots[entry["run_id"]]), entry)
     captured = {(entry["run_id"], entry["path"]): entry for entry in inventory}
 
-    # Inputs, outputs and delivery history may repeat the same descriptor.
-    checked = set()
-    for ref in _workflow_references(request["workflow"]):
-        identity = digest(ref)
-        if identity in checked:
-            continue
-        run = ref["producer"]["run_id"]
-        if run not in run_roots:
-            raise ValueError("cross-run artifact reference")
-        resolve(run_roots[run] / ".handoff", ref)
-        checked.add(identity)
+    verify_workflow(request["workflow"], run_roots, request["workflow_run_id"])
 
     safe_steps = []
     for step in request["handoff_steps"]:

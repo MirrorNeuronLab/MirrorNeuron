@@ -5,6 +5,7 @@ defmodule MirrorNeuron.Grpc.Handlers.ClusterHandshake do
 
   alias MirrorNeuron.Cluster.JoinClaim
   alias MirrorNeuron.Cluster.NodeAdapter
+  alias MirrorNeuron.Cluster.NodeState
   alias MirrorNeuron.Grpc.Handlers.Support
   alias MirrorNeuron.ModelServices
   alias Mirrorneuron.Cluster.V1.NetworkHandshakeResponse
@@ -165,7 +166,7 @@ defmodule MirrorNeuron.Grpc.Handlers.ClusterHandshake do
       "connection_mode" => "federated",
       "job_owner_eligible" => true,
       "scheduling_eligible" => true,
-      "admission" => admission_node_info(),
+      "admission" => NodeState.admission_advertisement(),
       "grpc_host" => advertised_host(),
       "grpc_port" => advertised_grpc_port(),
       "host_shared_storage_root" =>
@@ -192,17 +193,6 @@ defmodule MirrorNeuron.Grpc.Handlers.ClusterHandshake do
       "runtime_models" => ModelServices.env_model_refs(),
       "services" => ModelServices.service_instances_for_env(System.get_env(), NodeAdapter.self())
     }
-  end
-
-  defp admission_node_info do
-    case MirrorNeuron.Runtime.NodeAdmission.snapshot() do
-      {:ok, state} ->
-        MirrorNeuron.Runtime.NodeAdmissionState.report(state)
-        |> Map.put("capability", "resource_admission_v2")
-
-      _ ->
-        %{"capability" => "resource_admission_v2", "state" => "unavailable"}
-    end
   end
 
   defp litellm_node_info do

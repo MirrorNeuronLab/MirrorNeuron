@@ -73,7 +73,7 @@ defmodule MirrorNeuron.Runtime.JobCoordinator.Context do
   end
 
   defp retry_environment(state) do
-    case Keyword.get(state.opts, :checkpoint_retry) do
+    case state.opts[:checkpoint_retry] || state.opts[:owner_checkpoint] do
       %{job: job, request: request} ->
         current =
           case RedisStore.fetch_job(state.job_id) do

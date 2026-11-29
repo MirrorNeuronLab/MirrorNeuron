@@ -2,7 +2,9 @@ defmodule MirrorNeuron.Runtime.WorkflowRetry do
   @moduledoc "Restoration of verified logical workflow boundaries, never process snapshots."
   alias MirrorNeuron.Artifacts.StagedArtifact
 
-  def restore(%{"enabled" => true, "schema_version" => 3, "steps" => steps} = ledger, now)
+  def restore(ledger, now, nodes \\ [])
+
+  def restore(%{"enabled" => true, "schema_version" => 3, "steps" => steps} = ledger, now, nodes)
       when is_map(steps) do
     if valid?(ledger) do
       children = Map.get(ledger, "child_workflows", %{})
@@ -10,9 +12,20 @@ defmodule MirrorNeuron.Runtime.WorkflowRetry do
       steps =
         Map.new(steps, fn {id, step} ->
           cond do
-            preserved_step?(step) -> {id, step}
-            Map.has_key?(children, id) -> {id, reset(step, "waiting", now)}
-            true -> {id, reset(step, "pending", now)}
+            preserved_step?(step) ->
+              {id, step}
+
+            Map.has_key?(children, id) ->
+              {id, reset(step, "waiting", now)}
+
+            true ->
+              ready = reset(step, "pending", now)
+
+              {id,
+               if(parent_input?(step, nodes),
+                 do: Map.put(ready, "checkpoint_parent_trigger", true),
+                 else: ready
+               )}
           end
         end)
 
@@ -36,7 +49,14 @@ defmodule MirrorNeuron.Runtime.WorkflowRetry do
     end
   end
 
-  def restore(_, _), do: {:error, "Checkpoint workflow version is unsupported."}
+  def restore(_, _, _), do: {:error, "Checkpoint workflow version is unsupported."}
+
+  def parent_input?(step, nodes) do
+    Enum.any?(nodes, fn node ->
+      node.node_id == step["input_agent_id"] and Map.get(node, :agent_type) == "step_source" and
+        match?([_ | _], node.config["required_upstreams"])
+    end)
+  end
 
   def preserved(ledger), do: select(ledger, &preserved_step?/1)
   def unfinished(ledger), do: select(ledger, &(not preserved_step?(&1)))

@@ -15,6 +15,7 @@ defmodule MirrorNeuron.Grpc.Handlers.Job.Definitions do
     if owner_node != to_string(NodeAdapter.self()) do
       Remote.forward_call(owner_node, :create_job, %{request | owner_node: owner_node}, stream)
     else
+      receive_definition!(request, stream)
       create_local_job(request, owner_node)
     end
   end
@@ -95,8 +96,12 @@ defmodule MirrorNeuron.Grpc.Handlers.Job.Definitions do
 
   def update_job(request, stream) do
     case Remote.remote_job_owner(request.job_id) do
-      nil -> update_local_job(request)
-      owner -> Remote.forward_call(owner, :update_job, request, stream)
+      nil ->
+        receive_definition!(request, stream)
+        update_local_job(request)
+
+      owner ->
+        Remote.forward_call(owner, :update_job, request, stream)
     end
   end
 
@@ -164,6 +169,13 @@ defmodule MirrorNeuron.Grpc.Handlers.Job.Definitions do
 
       error ->
         Encoding.respond(error)
+    end
+  end
+
+  defp receive_definition!(request, stream) do
+    if MirrorNeuron.Grpc.Auth.federation_hop(stream) > 0 do
+      MirrorNeuron.Grpc.Auth.authorize_federation_peer!(stream)
+      MirrorNeuron.Artifacts.FederatedDefinition.transfer!(request.manifest_json, :receive)
     end
   end
 

@@ -257,6 +257,10 @@ defmodule MirrorNeuron.Cluster.FederationClient do
   def request_timeout(function, request \\ nil)
 
   def request_timeout(:get_node_runtime_status, _request), do: 5_000
+
+  def request_timeout(command, _request)
+      when command in [:prepare_docker_worker, :prepare_docker_compose], do: 1_800_000
+
   def request_timeout(:prepare_runtime_model, _request), do: 1_200_000
 
   def request_timeout(function, _request)

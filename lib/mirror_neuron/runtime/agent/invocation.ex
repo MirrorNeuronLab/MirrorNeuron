@@ -28,6 +28,7 @@ defmodule MirrorNeuron.Runtime.AgentWorker.Invocation do
       job_id: state.job_id,
       node: state.node,
       coordinator: state.coordinator,
+      resuming_service: is_binary(Map.get(state, :service_resume_token)),
       outbound_edges: state.outbound_edges,
       inbound_edges: state.inbound_edges,
       bundle_root: state.runtime_context[:bundle_root],

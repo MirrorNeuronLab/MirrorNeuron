@@ -13,6 +13,7 @@ defmodule MirrorNeuron.Runtime.WorkflowLedger.Reconciliation do
   alias MirrorNeuron.Runtime.WorkflowLedger.Snapshots
   alias MirrorNeuron.Runtime.WorkflowLedger.State
   alias MirrorNeuron.Runtime.WorkflowLedger.Values
+  alias MirrorNeuron.Runtime.WorkflowMessage
   alias MirrorNeuron.Runtime.WorkflowPreparation
   alias MirrorNeuron.Runtime.WorkflowSupervision
 
@@ -202,11 +203,40 @@ defmodule MirrorNeuron.Runtime.WorkflowLedger.Reconciliation do
     Map.get(step, "status") in ["pending", "ready", "blocked"] and
       (Dependencies.dependencies_impossible?(state, step) or
          (Dependencies.dependencies_satisfied?(state, step) and
-            not Snapshots.last_message_present?(step) and
+            (step["checkpoint_parent_trigger"] == true or
+               not Snapshots.last_message_present?(step)) and
             synthetic_trigger_required?(state, step)))
   end
 
   defp redeliver_or_trigger(state, step, now) do
+    # A fresh StepSource has lost its local join buffer. Its last delivery
+    # contains just one predecessor, while the ledger retains every input.
+    step =
+      if step["checkpoint_parent_trigger"] == true do
+        trigger = synthetic_trigger_message(state, step, now)
+
+        input =
+          case Snapshots.step_last_message(step) do
+            %{} = previous ->
+              previous
+              |> put_in(["envelope", "from"], Message.from(trigger))
+              |> put_in(["envelope", "type"], Message.type(trigger))
+              |> Map.put("body", Message.body(trigger))
+
+            nil ->
+              trigger
+          end
+
+        step
+        |> Map.delete("checkpoint_parent_trigger")
+        |> Map.put(
+          "last_message",
+          WorkflowMessage.with_effect_origin(input, step["source_dispatch_origin"])
+        )
+      else
+        step
+      end
+
     {step, saved_message} =
       if step["checkpoint_retry_delivery"] == true and Snapshots.last_message_present?(step) do
         {:ok, message, next_step} = Attempts.retry_message(state, step, now)
@@ -268,6 +298,9 @@ defmodule MirrorNeuron.Runtime.WorkflowLedger.Reconciliation do
     edges = Dependencies.incoming_edges(state, step)
 
     cond do
+      step["checkpoint_parent_trigger"] == true ->
+        true
+
       ChildWorkflow.managed_target?(state, step) ->
         true
 

@@ -72,7 +72,14 @@ defmodule MirrorNeuron.Runtime.WorkflowMessage do
 
   def invocation_key(_message), do: nil
 
-  defp effect_origin(message) do
+  def with_effect_origin(message, %{"step_key" => key, "delivery_id" => id})
+      when is_binary(key) and is_binary(id) do
+    put_in(message, ["headers", @effect_origin], %{"step_key" => key, "delivery_id" => id})
+  end
+
+  def with_effect_origin(message, nil), do: message
+
+  def effect_origin(message) do
     headers = Message.headers(message)
 
     case headers["mn.workflow.idempotency_key"] do

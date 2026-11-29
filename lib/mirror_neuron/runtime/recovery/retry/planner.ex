@@ -35,18 +35,24 @@ defmodule MirrorNeuron.Runtime.RunRetry.Planner do
 
   def prepare(job, overrides) do
     with :ok <- failed(job),
-         {:ok, checkpoint} <- Checkpoints.load_checkpoint(job),
+         :ok <- inactive(job),
+         do: verified_checkpoint(job, overrides)
+  end
+
+  # An interrupted owner already holds its reservation. Queued siblings must
+  # not prevent it from finishing the work that releases that reservation.
+  def verified_checkpoint(job, overrides) do
+    with {:ok, checkpoint} <- Checkpoints.load_checkpoint(job),
          :ok <- Checkpoints.checkpoint_identity(job, checkpoint),
          {:ok, manifest} <- Manifest.load(job["manifest"]),
          {:ok, bundle} <- verified_bundle(job, manifest),
          :ok <- generation(job),
          :ok <- verified_inputs(manifest),
-         :ok <- inactive(job),
          :ok <- Configuration.validate_overrides(manifest, overrides),
          {:ok, _restored} <- WorkflowRetry.restore(checkpoint["workflow"], Runtime.timestamp()),
          :ok <- Safety.completed_work_matches(job, checkpoint["workflow"]),
          :ok <- Safety.verify_references(checkpoint["workflow"]),
-         :ok <- Safety.verify_boundaries(checkpoint["workflow"]),
+         :ok <- Safety.verify_boundaries(checkpoint["workflow"], manifest.nodes),
          :ok <-
            Safety.safe_work(job, checkpoint["workflow"], manifest, checkpoint["artifacts"] || %{}) do
       {:ok,

@@ -10,8 +10,8 @@ A service command that returns a failure without explicit `safe_to_retry: true`
 finalizes its Run as failed through the same cleanup and persistence boundary.
 This applies during startup, serving and resume, including auxiliary services
 outside the workflow ledger. A known command failure must not become an automatic
-whole-run clean restart. Process/node loss retains the existing recovery policy;
-retry-safe command failures retain their bounded durable delivery retries.
+whole-run clean restart. On owner loss, a durable workflow resumes its last
+verified checkpoint. Retry-safe command failures retain their bounded durable delivery retries.
 
 Archive pauses schedules and durably cancels every active Run under the Job
 start gate, including runs whose coordinator is no longer present. It waits for
@@ -586,11 +586,20 @@ inflight payloads, pending payload copies, and recovery encodings are never
 persisted. Active lease, cancellation, and retention decisions use a compact
 per-job guard. A job control record retains its manifest, status, bundle
 reference, attempt, retry budget, lease epoch, and terminal result. Agent,
-coordinator, node, or host loss advances the fenced lease epoch, clears
-attempt-owned observations and deliveries, resets the workflow ledger, and
-seeds manifest inputs into a new attempt. Effectful executor and module nodes
-must declare retry safety or an idempotency key before automatic redo; otherwise
-the job pauses for operator approval. Terminal recovery evaluations receive
+coordinator, node, or host loss advances the fenced lease epoch. For a durable
+workflow the returning owner verifies the checkpoint, bundle, and committed
+artifacts, preserves the run and attempt identities and completed steps, and
+reconciles unfinished work. Before a generated multi-parent source dispatches
+downstream work, the owner checkpoints the input that determined its effect
+identity. Recovery rebuilds the join from committed parent outputs and preserves
+the worker's invocation key while issuing a fresh transport delivery.
+Verification follows nested SDK committed JSON and byte
+references as well as Core handoff receipts. If the checkpoint cannot be verified or a pending
+effect cannot safely be repeated, the run pauses for operator review. An orderly
+Core shutdown requests a final bounded checkpoint while persistence is available.
+After a crash the last acknowledged boundary remains the recovery point.
+Event-only jobs keep the existing recovery policy and retry-safety checks.
+Terminal recovery evaluations receive
 their TTL once when they become terminal.
 Retention removes only eligible terminal/history data according to configured
 policy, prunes expired indexes server-side, and never renews terminal TTLs.
@@ -1360,7 +1369,7 @@ measured in the deployment environment.
 
 Core controls sibling Podman containers with the remote CLI and a mounted Podman API socket. Existing DockerWorker and DockerCompose manifest identifiers select these executors.
 
-`MirrorNeuron.Runner` dispatches native (HostLocal), DockerWorker, OpenShell and DockerCompose invocations under the same Run admission fence. Each adapter owns its command supervision and translates pause, finish and retirement into operations on its prepared resources. A Compose project is identified by its recorded owner and project name. A batch pause retains the Run reservation. A service pause also stops its prepared services. An interrupted stop remains retryable, and terminal cleanup releases model residency only after the owned work stops.
+`MirrorNeuron.Runner` dispatches native (HostLocal), DockerWorker, OpenShell and DockerCompose invocations under the same Run admission fence. Each adapter owns its command supervision and translates pause, finish and retirement into operations on its prepared resources. A Compose project is identified by its recorded owner and project name. A batch pause retains the Run reservation. A service pause stops its active workers and keeps inference services declared with `config.compose.model_service: true` on the reserved node. Resume reuses the model. Finish and retirement tear down the owned project. An interrupted stop remains retryable, and terminal cleanup releases model residency only after the owned work stops.
 
 A workflow retry enters through the delivery recorded by the ledger. During
 backoff and after that delivery is queued, a late message from the old attempt
@@ -1432,7 +1441,11 @@ Service readiness failures produce a terminal control receipt.
 Runner adapters expose `control_profile/1`: `restart_after_stop` and `readiness`.
 HostLocal and DockerWorker recognize the shared SDK `monitored_service` entrypoint
 and permit its one-use resume token after proven cleanup. DockerCompose supplies
-the same readiness contract natively. Ordinary batch invocations retain their
+the same readiness contract natively. An SDK block worker can declare
+`resume_from_checkpoint: true` when its handler reconciles prior effects from
+durable receipts. Core also requires `idempotent: true` and the existing recovery
+safety checks. It re-enters that invocation only after confirmed pause cleanup,
+using the same delivery identity. Ordinary batch invocations retain their
 existing uncertain-effect protection. OpenShell's durable artifact handoff does
 not promise replay of an unknown remote invocation; its adapter retains that
 protection instead of silently launching duplicate work. No blueprint identity

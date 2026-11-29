@@ -77,6 +77,12 @@ defmodule MirrorNeuron.Application do
     Supervisor.start_link(children, strategy: :one_for_one, name: MirrorNeuron.Supervisor)
   end
 
+  @impl true
+  def prep_stop(state) do
+    MirrorNeuron.Runtime.OwnerShutdown.checkpoint_local_runs()
+    state
+  end
+
   def node_role do
     Config.string("MN_NODE_ROLE", :node_role)
   end

@@ -108,11 +108,17 @@ defmodule MirrorNeuron.Runtime.WorkflowLedger.Fencing do
       step["status"] == "retry_wait" ->
         :stale
 
+      step["checkpoint_parent_trigger"] == true ->
+        # A returning parent can emit before the ledger rebuilds the join.
+        # Its committed output is included in the forthcoming ledger trigger.
+        :stale
+
       is_map(attempt) and
           (headers["mn.workflow.attempt_id"] || headers["mn.workflow.idempotency_key"]) != nil ->
         if stale_attempt_output?(step, headers), do: :stale, else: :sealed
 
-      step["status"] == "queued" and (step["attempt_count"] || 0) > 0 ->
+      step["status"] == "queued" and
+          (is_binary(step["retry_delivery_id"]) or (step["attempt_count"] || 0) > 0) ->
         # Only the ledger's saved entrypoint can open the next attempt. Older
         # queued snapshots store its identity inside the saved message.
         expected =

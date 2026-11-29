@@ -187,6 +187,8 @@ defmodule MirrorNeuron.Grpc.CommandPolicy do
                             {:cluster, :RemoveFederatedPeer},
                             {:cluster, :PublishRuntimeStatus},
                             {:cluster, :AckRuntimeStatusEvents},
+                            {:cluster, :PrepareDockerWorker},
+                            {:cluster, :PrepareDockerCompose},
                             {:cluster, :PrepareRuntimeModel},
                             {:cluster, :SyncLiteLLMGateway},
                             {:cluster, :RemoveLiteLLMGatewayRoute},

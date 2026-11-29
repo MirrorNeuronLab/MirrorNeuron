@@ -105,4 +105,24 @@ defmodule MirrorNeuron.RunnerNamespaceTest do
              "runner_module" => "MirrorNeuron.Runner.DockerCompose"
            }).readiness == :reported
   end
+
+  test "only declared idempotent checkpointed blocks can reconcile a paused invocation" do
+    worker = %{
+      "runner_module" => "MirrorNeuron.Runner.DockerWorker",
+      "environment" => %{"MN_WORKFLOW_STEP_HANDLER" => "mn_sdk.integrations.block_worker"},
+      "safe_to_retry" => true,
+      "idempotent" => true,
+      "resume_from_checkpoint" => true
+    }
+
+    assert MirrorNeuron.Runner.control_profile(worker) == %{
+             restart_after_stop: true,
+             readiness: :invocation
+           }
+
+    refute MirrorNeuron.Runner.resumable_after_stop?(Map.delete(worker, "resume_from_checkpoint"))
+    refute MirrorNeuron.Runner.resumable_after_stop?(Map.delete(worker, "idempotent"))
+    refute MirrorNeuron.Runner.resumable_after_stop?(Map.put(worker, "unsafe", true))
+    refute MirrorNeuron.Runner.resumable_after_stop?(Map.delete(worker, "environment"))
+  end
 end

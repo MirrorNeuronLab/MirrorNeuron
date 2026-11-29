@@ -1,14 +1,23 @@
 defmodule MirrorNeuron.Runner.ControlProfile do
   @moduledoc "Execution semantics shared by SDK workers, independent of their process adapter."
 
-  # This SDK entrypoint exclusively executes monitored_service blocks. Ordinary
-  # handlers must never acquire permission to replay an uncertain invocation.
+  alias MirrorNeuron.Runtime.RecoverySafety
+
   def sdk(config) do
-    if get_in(config, ["environment", "MN_WORKFLOW_STEP_HANDLER"]) ==
-         "mn_sdk.integrations.block_auxiliary" do
-      service()
-    else
-      %{restart_after_stop: false, readiness: :invocation}
+    case get_in(config, ["environment", "MN_WORKFLOW_STEP_HANDLER"]) do
+      "mn_sdk.integrations.block_auxiliary" ->
+        service()
+
+      "mn_sdk.integrations.block_worker" ->
+        # Only an explicitly checkpointed block may reconcile an interrupted invocation.
+        resume =
+          config["resume_from_checkpoint"] == true and config["idempotent"] == true and
+            RecoverySafety.config_retry_safe?(config)
+
+        %{restart_after_stop: resume, readiness: :invocation}
+
+      _ ->
+        %{restart_after_stop: false, readiness: :invocation}
     end
   end
 

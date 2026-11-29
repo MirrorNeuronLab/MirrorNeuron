@@ -32,6 +32,14 @@ defmodule MirrorNeuron.Runtime.RunRetryIntegrationTest do
     end
   end
 
+  defmodule WaitingCoordinator do
+    use GenServer
+    def init(state), do: {:ok, state}
+
+    defdelegate handle_call(request, from, state),
+      to: MirrorNeuron.Runtime.JobCoordinator.Commands
+  end
+
   setup do
     MirrorNeuron.Cluster.Hardware.update_snapshot(MirrorNeuron.Cluster.Hardware.info())
     on_exit(fn -> MirrorNeuron.Cluster.Hardware.clear_snapshot() end)
@@ -123,6 +131,70 @@ defmodule MirrorNeuron.Runtime.RunRetryIntegrationTest do
     end)
 
     {:ok, id: id, job: job, checkpoint: checkpoint, manifest: manifest}
+  end
+
+  test "planned shutdown commits current progress before the store and coordinators stop", ctx do
+    now = MirrorNeuron.Runtime.timestamp()
+    progress = put_in(ctx.checkpoint, ["workflow", "steps", "work", "last_event_at"], now)
+
+    state = %{
+      job_id: ctx.id,
+      attempt: 1,
+      status: "running",
+      clock_session: nil,
+      opts: [run_id: ctx.id, job_lease: %{"epoch" => ctx.job["lease_epoch"]}],
+      manifest: ctx.manifest,
+      workflow_state: progress["workflow"],
+      definition: %{
+        checkpoint_identity: {ctx.checkpoint["manifest_digest"], ctx.checkpoint["inputs_digest"]}
+      }
+    }
+
+    {:ok, coordinator} =
+      GenServer.start_link(WaitingCoordinator, state,
+        name: MirrorNeuron.Runtime.Naming.via_job(ctx.id)
+      )
+
+    try do
+      assert MirrorNeuron.Application.prep_stop(:stopping) == :stopping
+      assert {:ok, saved} = RedisStore.fetch_run_checkpoint(ctx.id)
+      assert saved["revision"] != ctx.checkpoint["revision"]
+      assert saved["workflow"]["steps"]["work"]["last_event_at"] == now
+    after
+      GenServer.stop(coordinator)
+    end
+  end
+
+  test "owner loss restores completed boundaries with a new lease on the same attempt", ctx do
+    {:ok, _} = RedisStore.persist_job(ctx.id, Map.put(ctx.job, "status", "running"))
+    MirrorNeuron.Runtime.EventBus.subscribe(ctx.id)
+
+    assert {:ok, %{action: :started}} = MirrorNeuron.Runtime.LocalRecovery.recover_job(ctx.id)
+    assert_receive {:executed, "work", _}, 10_000
+    assert_receive {:mirror_neuron_event, %{type: :job_completed}}, 10_000
+    refute_receive {:executed, "done", _}, 100
+
+    assert {:ok, recovered} = RedisStore.fetch_job(ctx.id)
+    assert recovered["attempt_id"] == ctx.job["attempt_id"]
+    assert recovered["workflow_run_id"] == ctx.checkpoint["workflow"]["run_id"]
+    assert recovered["lease_epoch"] > ctx.job["lease_epoch"]
+    assert {:ok, checkpoint} = RedisStore.fetch_run_checkpoint(ctx.id)
+    assert checkpoint["workflow"]["steps"]["done"]["status"] == "completed"
+
+    assert checkpoint["workflow"]["steps"]["done"]["attempt_count"] ==
+             ctx.checkpoint["workflow"]["steps"]["done"]["attempt_count"]
+  end
+
+  test "an incomplete checkpoint blocks automatic owner replay", ctx do
+    {:ok, _} = RedisStore.persist_job(ctx.id, Map.put(ctx.job, "status", "running"))
+    forged = put_in(ctx.checkpoint, ["workflow", "steps", "done", "output"], %{"saved" => false})
+    :ok = RedisStore.persist_run_checkpoint(ctx.id, forged, ctx.job["lease_epoch"])
+    assert {:error, _} = MirrorNeuron.Runtime.LocalRecovery.recover_job(ctx.id)
+
+    assert {:ok, %{"status" => "paused", "recovery_requires_review" => true}} =
+             RedisStore.fetch_job(ctx.id)
+
+    refute_receive {:executed, _, _}, 100
   end
 
   test "verified retry preserves completed work and duplicate submissions return the same attempt",

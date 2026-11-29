@@ -21,14 +21,8 @@ defmodule MirrorNeuron.Grpc.RuntimeControlServer do
   end
 
   def execute(%{action: action} = request, stream)
-      when action in ["mcp.context", "mcp.supervision"] do
-    MirrorNeuron.Grpc.Auth.authorize_runtime!(stream, true)
-    validate_version!(request)
-    {target, request, metadata} = MirrorNeuron.Grpc.RuntimeControlRoute.resolve(request)
-
-    with_channel(target, fn channel ->
-      Stub.execute(channel, request, timeout: 120_000, metadata: metadata) |> unwrap!()
-    end)
+      when action in ~w(mcp.context mcp.supervision create_run_human_response create_run_human_acknowledgement) do
+    owner_call(:execute, request, stream)
   end
 
   def execute(request, stream) do
@@ -40,7 +34,14 @@ defmodule MirrorNeuron.Grpc.RuntimeControlServer do
     end)
   end
 
-  for method <- [:get_capabilities, :catalog, :prepare, :read] do
+  def read(%{action: action} = request, stream)
+      when action in ~w(list_run_logs list_run_events list_run_human_requests get_run_resources
+          get_run_monitor get_run_snapshot get_run_workflow_progress get_run_agent_graph
+          get_run_observability export_run) do
+    owner_call(:read, request, stream)
+  end
+
+  for method <- [:read, :get_capabilities, :catalog, :prepare] do
     def unquote(method)(request, stream) do
       authorize!(stream)
       validate_version!(request)
@@ -117,6 +118,16 @@ defmodule MirrorNeuron.Grpc.RuntimeControlServer do
   end
 
   defp authorize!(stream), do: MirrorNeuron.Grpc.Auth.authorize_runtime!(stream)
+
+  defp owner_call(method, request, stream) do
+    MirrorNeuron.Grpc.Auth.authorize_runtime!(stream, true)
+    validate_version!(request)
+    {target, request, metadata} = MirrorNeuron.Grpc.RuntimeControlRoute.resolve(request)
+
+    with_channel(target, fn channel ->
+      apply(Stub, method, [channel, request, [timeout: 120_000, metadata: metadata]]) |> unwrap!()
+    end)
+  end
 
   defp call_options(timeout) do
     [

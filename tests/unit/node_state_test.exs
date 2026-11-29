@@ -90,6 +90,11 @@ defmodule MirrorNeuron.Cluster.NodeStateTest do
     end
   end
 
+  defmodule AdmissionStoreStub do
+    def fetch_node_admission(_node),
+      do: {:ok, Map.put(MirrorNeuron.Runtime.NodeAdmissionState.new(), "generation", 9)}
+  end
+
   defmodule LoadingCoordinationStoreStub do
     def coordination_store_status do
       {:error, {:coordination_store_unavailable, :loading}}
@@ -203,6 +208,21 @@ defmodule MirrorNeuron.Cluster.NodeStateTest do
   test "publish_runtime_status rejects unsupported domains" do
     assert {:error, message} = NodeState.publish_runtime_status("commands", "v1", %{})
     assert message =~ "jobs, models"
+  end
+
+  test "local inventory reads the current admission ledger after an older advertisement" do
+    previous = Application.get_env(:mirror_neuron, :node_admission_store)
+    Application.put_env(:mirror_neuron, :node_admission_store, AdmissionStoreStub)
+    on_exit(fn -> restore_env(:node_admission_store, previous) end)
+    cached = %{"generation" => 4, "reservations" => %{"finished-run" => %{}}}
+    name = to_string(MirrorNeuron.Cluster.NodeAdapter.self())
+
+    assert {:ok, advertisement} = NodeState.advertise_self("healthy", %{"admission" => cached})
+    assert advertisement["admission"]["generation"] == 9
+    assert {:ok, _} = NodeState.mark(name, "healthy", %{"admission" => cached})
+    local = Enum.find(MirrorNeuron.Cluster.Manager.nodes(), &(&1.name == name))
+    assert %{"generation" => 9, "reservations" => reservations} = local.admission
+    assert reservations == %{}
   end
 
   test "mark_connected preserves active drain state on heartbeat or reconnect" do

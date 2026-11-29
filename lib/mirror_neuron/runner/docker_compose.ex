@@ -20,6 +20,10 @@ defmodule MirrorNeuron.Runner.DockerCompose do
   def control_profile(_config), do: MirrorNeuron.Runner.ControlProfile.service()
 
   @impl true
+  # Pausing stops the agents that feed the model. Keep its prepared project
+  # and the matching GPU reservation until the run finishes or is retired.
+  def prepared_key(%{"compose" => %{"model_service" => true}}, :pause), do: nil
+
   def prepared_key(config, _transition) do
     record = MirrorNeuron.SafeAccess.map_get(config, "mn_docker_compose")
 
@@ -43,7 +47,7 @@ defmodule MirrorNeuron.Runner.DockerCompose do
 
       try do
         {run_result, lifecycle} =
-          case prepare_project(config, opts) do
+          case start_project(project, config, opts) do
             {:ok, prepared} ->
               :ok =
                 emit(opts, "docker_compose_ready", %{"project_name" => prepared["project_name"]})
@@ -97,6 +101,22 @@ defmodule MirrorNeuron.Runner.DockerCompose do
   def stop_prepared(_config), do: :ok
 
   def cleanup_prepared_project(config), do: stop_prepared(config)
+
+  defp start_project(project, %{"compose" => %{"model_service" => true}} = config, opts) do
+    if opts[:resuming_service] do
+      # The resumed invocation is still fenced by the same Run reservation.
+      # Compose up can replace even a healthy container and evict its weights.
+      case project_status(project) do
+        {:ok, %{"ready" => true}} -> {:ok, project}
+        {:ok, _} -> prepare_project(config, opts)
+        {:error, _} = error -> error
+      end
+    else
+      prepare_project(config, opts)
+    end
+  end
+
+  defp start_project(_project, config, opts), do: prepare_project(config, opts)
 
   defp prepare_project(config, opts) do
     with {:ok, record} <- project_record(config) do

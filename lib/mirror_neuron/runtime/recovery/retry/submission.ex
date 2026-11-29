@@ -45,7 +45,12 @@ defmodule MirrorNeuron.Runtime.RunRetry.Submission do
            attrs["expected_attempt"] == job["attempt"] and
              attrs["checkpoint_revision"] == prepared.checkpoint["revision"],
          :ok <- Planner.inactive(job),
-         {:ok, workflow} <- WorkflowRetry.restore(prepared.ledger, Runtime.timestamp()) do
+         {:ok, workflow} <-
+           WorkflowRetry.restore(
+             prepared.ledger,
+             Runtime.timestamp(),
+             prepared.bundle.manifest.nodes
+           ) do
       request =
         attrs
         |> Map.put("request_digest", Checkpoints.digest(attrs))

@@ -165,6 +165,50 @@ defmodule MirrorNeuron.Runner.DockerComposeTest do
     assert_receive {:cleanup, _cleanup}
   end
 
+  test "pause preserves a model service and both terminal paths release its exact project" do
+    config = %{
+      "compose" => %{"model_service" => true},
+      "mn_docker_compose" => %{"project_name" => "mn-compose-runner"}
+    }
+
+    assert :ok = MirrorNeuron.Runner.stop_prepared([config], :pause)
+    refute_received {:cleanup, _}
+
+    for transition <- [:finish, :retire] do
+      assert :ok = MirrorNeuron.Runner.stop_prepared([config, config], transition)
+      assert_receive {:cleanup, %{projects_json: [project]}}
+      assert Jason.decode!(project)["project_name"] == "mn-compose-runner"
+      refute_received {:cleanup, _}
+    end
+  end
+
+  test "resume attaches to the healthy reserved model without invoking compose up" do
+    parent = self()
+
+    Application.put_env(:mirror_neuron, :native_sdk_grpc_docker_compose_status_client, fn _,
+                                                                                          request,
+                                                                                          _ ->
+      send(parent, {:status, Jason.decode!(request.project_json)})
+      ready = Process.put(:model_status_checked, true) != true
+
+      {:ok,
+       %DockerComposeStatusResponse{result_json: Jason.encode!(%{"ready" => ready}), version: 1}}
+    end)
+
+    config = %{
+      "compose" => %{"model_service" => true},
+      "mn_docker_compose" => %{"project_name" => "mn-compose-runner"}
+    }
+
+    assert {:error, "DockerCompose project is not healthy"} =
+             DockerCompose.run(%{}, config, agent_id: "model", resuming_service: true)
+
+    assert_receive {:status, %{"project_name" => "mn-compose-runner"}}
+    assert_receive {:status, %{"project_name" => "mn-compose-runner"}}
+    refute_received {:prepare, _}
+    assert_receive {:cleanup, _}
+  end
+
   test "cleanup can retire an already-prepared project during a service pause" do
     config = %{
       "mn_docker_compose" => %{

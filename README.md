@@ -18,8 +18,11 @@ A service command that returns a failure without explicit `safe_to_retry: true`
 finalizes its Run as failed through the same cleanup and persistence boundary.
 This applies during startup, serving and resume, including auxiliary services
 outside the workflow ledger. A known command failure must not become an automatic
-whole-run clean restart. Process/node loss retains the existing recovery policy;
-retry-safe command failures retain their bounded durable delivery retries.
+whole-run clean restart. If a durable workflow loses its owner, the returning
+owner verifies its latest checkpoint, takes a new lease and resumes the
+interrupted step within the same Run and attempt. Core requests a final
+checkpoint on orderly shutdown. Retry-safe command failures retain their
+bounded durable delivery retries.
 
 Archive pauses schedules and durably cancels every active Run under the Job
 start gate, including runs whose coordinator is no longer present. It waits for

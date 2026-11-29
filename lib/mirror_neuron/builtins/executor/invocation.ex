@@ -41,6 +41,7 @@ defmodule MirrorNeuron.Builtins.Executor.Invocation do
            runner_config,
            message: message,
            attempt: attempt,
+           resuming_service: Map.get(context, :resuming_service, false),
            run_id: get_in(context, [:workflow, "run_id"]),
            step_instance: step_instance(context, runner_config, message),
            runtime_attempt:

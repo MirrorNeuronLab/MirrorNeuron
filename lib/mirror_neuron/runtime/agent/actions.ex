@@ -7,6 +7,7 @@ defmodule MirrorNeuron.Runtime.AgentWorker.Actions do
   alias MirrorNeuron.Runtime.AgentWorker.Reports
   alias MirrorNeuron.Runtime.Delivery
   alias MirrorNeuron.Runtime.RouteCondition
+  alias MirrorNeuron.Runtime.WorkflowAdmission
   alias MirrorNeuron.Runtime.WorkflowMessage
 
   def execute_actions(actions, incoming, state) do
@@ -138,22 +139,20 @@ defmodule MirrorNeuron.Runtime.AgentWorker.Actions do
     result
   end
 
-  defp execute_action({:event, event_type, payload}, incoming, state, action_index) do
-    normalized_event_type = to_string(event_type)
-    payload = Reports.enrich_workflow_payload(payload, incoming)
-
-    if Delivery.coordinator_event_requires_ack?(normalized_event_type) do
-      Reports.enqueue_coordinator_report(
-        state,
-        incoming,
-        "agent_event",
-        %{"event_type" => normalized_event_type, "payload" => payload},
-        action_index
-      )
-    else
-      send(state.coordinator, {:agent_event, state.node.node_id, event_type, payload})
-      :ok
+  defp execute_action(
+         {:event, :step_source_dispatched, payload},
+         incoming,
+         %{node: %{agent_type: "step_source", config: %{"required_upstreams" => [_, _ | _]}}} =
+           state,
+         action_index
+       ) do
+    with :ok <- WorkflowAdmission.checkpoint_dispatch(incoming, state) do
+      report_event(:step_source_dispatched, payload, incoming, state, action_index)
     end
+  end
+
+  defp execute_action({:event, event_type, payload}, incoming, state, action_index) do
+    report_event(event_type, payload, incoming, state, action_index)
   end
 
   defp execute_action({:checkpoint, snapshot}, _incoming, state, _action_index)
@@ -183,6 +182,24 @@ defmodule MirrorNeuron.Runtime.AgentWorker.Actions do
       %{"result" => result},
       action_index
     )
+  end
+
+  defp report_event(event_type, payload, incoming, state, action_index) do
+    normalized_event_type = to_string(event_type)
+    payload = Reports.enrich_workflow_payload(payload, incoming)
+
+    if Delivery.coordinator_event_requires_ack?(normalized_event_type) do
+      Reports.enqueue_coordinator_report(
+        state,
+        incoming,
+        "agent_event",
+        %{"event_type" => normalized_event_type, "payload" => payload},
+        action_index
+      )
+    else
+      send(state.coordinator, {:agent_event, state.node.node_id, event_type, payload})
+      :ok
+    end
   end
 
   defp evaluate_route_edge(edge, message_type, route_context, state) do

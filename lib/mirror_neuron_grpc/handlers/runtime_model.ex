@@ -3,8 +3,7 @@ defmodule MirrorNeuron.Grpc.Handlers.RuntimeModel do
 
   @interface_version 1
 
-  alias MirrorNeuron.Cluster.{FederationClient, FederationRegistry, NodeAdapter}
-  alias MirrorNeuron.Grpc.Auth
+  alias MirrorNeuron.Grpc.Handlers.NativeOwner
   alias MirrorNeuron.Grpc.Handlers.Support
   alias MirrorNeuron.ModelServices
   alias Mirrorneuron.Cluster.V1.SetResourceResponse
@@ -72,34 +71,14 @@ defmodule MirrorNeuron.Grpc.Handlers.RuntimeModel do
   end
 
   defp route_resource_command(attrs, command, request, stream, local_fun) do
-    case remote_owner(attrs) do
-      nil ->
-        with {:ok, result} <- local_fun.(attrs) do
-          {:ok,
-           %SetResourceResponse{
-             resource_json: Support.versioned_json(result),
-             version: @interface_version
-           }}
-        end
-
-      owner ->
-        if Auth.federation_hop(stream) > 0 do
-          raise GRPC.RPCError,
-            status: GRPC.Status.failed_precondition(),
-            message: "MN_FEDERATION_LOOP: forwarded request cannot be forwarded again"
-        else
-          {:ok, FederationClient.call_cluster(owner, command, request)}
-        end
-    end
-  end
-
-  defp remote_owner(attrs) do
-    node_name = Map.get(attrs, "node") || Map.get(attrs, :node)
-    node_name = if is_binary(node_name), do: String.trim(node_name), else: ""
-
-    if node_name != "" and node_name != to_string(NodeAdapter.self()) and
-         match?({:ok, _peer}, FederationRegistry.fetch(node_name)) do
-      node_name
-    end
+    NativeOwner.dispatch(attrs["node"], command, request, stream, fn ->
+      with {:ok, result} <- local_fun.(attrs) do
+        {:ok,
+         %SetResourceResponse{
+           resource_json: Support.versioned_json(result),
+           version: @interface_version
+         }}
+      end
+    end)
   end
 end

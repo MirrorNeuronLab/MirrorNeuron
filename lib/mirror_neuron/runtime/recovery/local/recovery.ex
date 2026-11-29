@@ -8,6 +8,7 @@ defmodule MirrorNeuron.Runtime.LocalRecovery.Recovery do
   alias MirrorNeuron.Runtime.RecoverySafety
   alias MirrorNeuron.Runtime
   alias MirrorNeuron.Runtime.LocalRecovery.Status
+  alias MirrorNeuron.Runtime.OwnerCheckpoint
 
   def recover_job_map(%{"job_id" => job_id, "pending_finalization" => intent} = job, _opts)
       when is_map(intent) do
@@ -33,7 +34,8 @@ defmodule MirrorNeuron.Runtime.LocalRecovery.Recovery do
 
   def recover_job_map(%{"job_id" => job_id, "status" => status} = job, opts) do
     cond do
-      job["recovery_mode"] == "checkpoint_retry" and Eligibility.recoverable_job_status?(job) and
+      job["recovery_mode"] == "checkpoint_retry" and not OwnerCheckpoint.workflow?(job) and
+        Eligibility.recoverable_job_status?(job) and
           not Eligibility.job_runner_alive?(job_id) ->
         Status.mark_recovery(
           job,
@@ -79,7 +81,8 @@ defmodule MirrorNeuron.Runtime.LocalRecovery.Recovery do
   defp do_recover_job(job, opts) do
     job_id = job["job_id"]
 
-    with {:ok, bundle} <- Bundles.load_recovery_bundle(job) do
+    with {:ok, bundle} <- Bundles.load_recovery_bundle(job),
+         {:ok, bundle, opts} <- OwnerCheckpoint.prepare(job, bundle, opts) do
       case recovery_decision(job, bundle.manifest, opts) do
         {:auto, reason} ->
           Status.mark_recovery(
@@ -94,7 +97,7 @@ defmodule MirrorNeuron.Runtime.LocalRecovery.Recovery do
             bundle,
             :local_recovery_auto_resumed,
             reason,
-            Keyword.get(opts, :manual_resume, false)
+            opts
           )
 
         {:manual, reason} ->
@@ -107,7 +110,7 @@ defmodule MirrorNeuron.Runtime.LocalRecovery.Recovery do
 
           EventBus.publish(job_id, %{
             type: :local_recovery_paused_for_review,
-            mode: "clean_restart",
+            mode: job["recovery_mode"] || "clean_restart",
             reason: reason,
             timestamp: Runtime.timestamp()
           })
@@ -135,18 +138,19 @@ defmodule MirrorNeuron.Runtime.LocalRecovery.Recovery do
   end
 
   defp recovery_decision(job, manifest, opts) do
-    RecoverySafety.decision(job, manifest, [], opts)
+    if Keyword.has_key?(opts, :owner_checkpoint),
+      do: {:auto, "resume the verified workflow checkpoint"},
+      else: RecoverySafety.decision(job, manifest, [], opts)
   end
 
-  defp start_recovered_job(job, bundle, event_type, reason, manual_resume?) do
+  defp start_recovered_job(job, bundle, event_type, reason, recovery_opts) do
     job_id = job["job_id"]
 
     opts =
       [
-        job_bundle: bundle,
         local_recovery: true,
-        clean_restart: true,
-        manual_resume: manual_resume?,
+        owner_checkpoint: recovery_opts[:owner_checkpoint],
+        manual_resume: recovery_opts[:manual_resume],
         restart_reason: reason,
         preferred_start_node: to_string(Node.self()),
         run_id: job["run_id"] || job_id,
@@ -169,14 +173,15 @@ defmodule MirrorNeuron.Runtime.LocalRecovery.Recovery do
           | manifest:
               MirrorNeuron.Runtime.NodeAdmission.pin(
                 bundle.manifest,
-                get_in(job, ["admission", "generation"])
+                get_in(job, ["admission", "generation"]),
+                get_in(job, ["admission", "allocation"])
               )
         }
       else
         bundle
       end
 
-    spec = {JobRunner, {job_id, bundle.manifest, opts}}
+    spec = {JobRunner, {job_id, bundle.manifest, Keyword.put(opts, :job_bundle, bundle)}}
     stored_owner = get_in(job, ["manifest", "metadata", "node_admission", "owner_node"])
 
     start_result =
@@ -192,11 +197,12 @@ defmodule MirrorNeuron.Runtime.LocalRecovery.Recovery do
 
     case start_result do
       {:ok, _pid} ->
-        Status.maybe_mark_started(job, event_type, reason)
+        mode = if opts[:owner_checkpoint], do: "owner_checkpoint", else: "clean_restart"
+        Status.maybe_mark_started(Map.put(job, "recovery_mode", mode), event_type, reason)
 
         EventBus.publish(job_id, %{
           type: event_type,
-          mode: "clean_restart",
+          mode: mode,
           reason: reason,
           timestamp: Runtime.timestamp()
         })

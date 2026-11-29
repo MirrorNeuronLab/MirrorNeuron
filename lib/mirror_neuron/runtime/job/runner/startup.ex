@@ -148,7 +148,7 @@ defmodule MirrorNeuron.Runtime.JobRunner.Startup do
         {:ok, pid} ->
           EventBus.publish(state.job_id, %{
             type: :job_attempt_started,
-            mode: "clean_restart",
+            mode: MirrorNeuron.Runtime.OwnerCheckpoint.mode(opts),
             attempt: attempt_job["attempt"],
             attempt_started_at: attempt_job["attempt_started_at"],
             restart_reason: attempt_job["restart_reason"],

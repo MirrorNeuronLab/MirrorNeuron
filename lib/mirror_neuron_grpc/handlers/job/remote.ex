@@ -136,6 +136,12 @@ defmodule MirrorNeuron.Grpc.Handlers.Job.Remote do
 
   def forward_call(owner, function, request, stream) do
     ensure_first_hop!(stream)
+
+    if function in [:create_job, :update_job] and
+         match?({:ok, _}, FederationRegistry.fetch(owner)) do
+      MirrorNeuron.Artifacts.FederatedDefinition.transfer!(request.manifest_json, :publish)
+    end
+
     FederationClient.call(owner, function, request)
   end
 

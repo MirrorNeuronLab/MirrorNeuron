@@ -58,7 +58,7 @@ defmodule MirrorNeuron.Runtime.RunRetry.Safety do
     end
   end
 
-  def verify_boundaries(ledger) do
+  def verify_boundaries(ledger, nodes \\ []) do
     preserved = WorkflowRetry.preserved(ledger)
 
     missing =
@@ -71,6 +71,13 @@ defmodule MirrorNeuron.Runtime.RunRetry.Safety do
         (Map.get(step, "attempt_count", 0) > 0 or Enum.all?(parents, &(&1 in preserved))) and
           is_nil(step["last_message"]) and is_nil(step["instance_input"]) and
           not StagedArtifact.ref?(step["last_message_ref"]) and
+          not (WorkflowRetry.parent_input?(step, nodes) and parents != [] and
+                 Enum.all?(parents, fn parent ->
+                   saved = ledger["steps"][parent] || %{}
+
+                   parent in preserved and
+                     (is_map(saved["output"]) or StagedArtifact.ref?(saved["output_ref"]))
+                 end)) and
           not Map.has_key?(ledger["child_workflows"] || %{}, id)
       end)
 
