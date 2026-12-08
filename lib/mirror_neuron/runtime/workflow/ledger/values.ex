@@ -78,9 +78,10 @@ defmodule MirrorNeuron.Runtime.WorkflowLedger.Values do
 
   def stringify_map(_map), do: %{}
 
+  # Run IDs name directories and must start with a letter or digit.
   def unique_id do
     10
     |> :crypto.strong_rand_bytes()
-    |> Base.url_encode64(padding: false)
+    |> Base.encode16(case: :lower)
   end
 end
