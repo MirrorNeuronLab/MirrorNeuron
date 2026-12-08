@@ -129,6 +129,25 @@ defmodule MirrorNeuron.Cluster.FederationChannelsTest do
     end
   end
 
+  test "a failed channel held by a long stream does not refuse new requests", ctx do
+    pool = pool(ctx)
+    assert {:ok, stream, :old} = FederationChannels.checkout(key(), fn -> {:ok, :old} end, pool)
+    assert {:ok, unary, :old} = FederationChannels.checkout(key(), fn -> {:ok, :old} end, pool)
+    FederationChannels.release(unary, true, pool)
+
+    assert {:ok, new, :new} = FederationChannels.checkout(key(), fn -> {:ok, :new} end, pool)
+    refute_receive {:disconnected, _}, 5
+    FederationChannels.release(stream, false, pool)
+    assert_receive {:disconnected, :old}
+    FederationChannels.release(new, false, pool)
+
+    assert {:ok, again, :new} =
+             FederationChannels.checkout(key(), fn -> flunk("lost the healthy channel") end, pool)
+
+    FederationChannels.release(again, false, pool)
+    refute_receive {:disconnected, :new}, 5
+  end
+
   test "a failed setup replies to all waiters and releases capacity", ctx do
     pool = pool(ctx)
     parent = self()

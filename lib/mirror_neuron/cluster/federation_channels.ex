@@ -46,6 +46,7 @@ defmodule MirrorNeuron.Cluster.FederationChannels do
   @impl true
   def handle_call({:checkout, key, connect, lease}, from, state) do
     state = retire_other_credentials(state, key)
+    state = set_aside_failed(state, key)
     state = make_room(state, key)
     entry = Map.get(state.entries, key)
 
@@ -76,6 +77,7 @@ defmodule MirrorNeuron.Cluster.FederationChannels do
           channel: nil,
           leases: MapSet.new(),
           retired: false,
+          failed: false,
           last_used: state.clock.()
         }
 
@@ -213,11 +215,28 @@ defmodule MirrorNeuron.Cluster.FederationChannels do
                 entry
                 | leases: MapSet.delete(entry.leases, lease),
                   retired: entry.retired or invalidate?,
+                  failed: entry.failed or invalidate?,
                   last_used: state.clock.()
               })
 
             close_if_retired(state, key)
         end
+    end
+  end
+
+  # A failed channel may stay open for a long-lived stream. Move it out of the
+  # way so new requests reconnect. Superseded credentials stay refused.
+  defp set_aside_failed(state, key) do
+    case Map.get(state.entries, key) do
+      %{failed: true} = entry ->
+        draining = {:draining, entry.worker}
+        leases = Map.new(entry.leases, &{&1, %{state.leases[&1] | key: draining}})
+        entries = state.entries |> Map.delete(key) |> Map.put(draining, entry)
+
+        %{state | entries: entries, leases: Map.merge(state.leases, leases)}
+
+      _ ->
+        state
     end
   end
 
