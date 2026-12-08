@@ -17,7 +17,7 @@ defmodule MirrorNeuron.Runner.DockerWorker do
   def stop_commands(job_id, agents), do: DockerCommand.terminate_agents(job_id, agents)
 
   @impl true
-  def prepared_key(config, :finish),
+  def prepared_key(config, transition) when transition in [:pause, :finish],
     do: MirrorNeuron.Sandbox.DockerJobSandbox.configured_container_name(config)
 
   def prepared_key(_config, _transition), do: nil

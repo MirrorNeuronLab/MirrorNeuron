@@ -18,7 +18,7 @@ defmodule MirrorNeuron.Sandbox.DockerJobSandbox do
             :ok
 
           {:error, %{"logs" => logs}} = error ->
-            if String.contains?(logs, "No such container"), do: :ok, else: error
+            if String.downcase(logs) =~ "no such container", do: :ok, else: error
 
           error ->
             error

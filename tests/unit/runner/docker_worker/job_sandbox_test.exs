@@ -66,6 +66,17 @@ defmodule MirrorNeuron.Sandbox.DockerJobSandboxTest do
     assert :ok = DockerJobSandbox.stop_prepared_container(config)
   end
 
+  test "pausing a job stops its worker, and the next invocation restarts it", %{root: root} do
+    {config, calls} = docker(root, "exited")
+    config = Map.put(config, "runner_module", "MirrorNeuron.Runner.DockerWorker")
+
+    assert :ok = MirrorNeuron.Runner.stop_prepared([config, config], :pause)
+    assert {:ok, _} = DockerJobSandbox.ensure("job", "prepared:latest", config)
+
+    assert File.read!(calls) ==
+             "stop --time 10 owned-worker\ninspect --format {{.State.Status}} owned-worker\nstart owned-worker\n"
+  end
+
   test "retains cleanup failure when Docker cannot confirm worker removal", %{root: root} do
     {config, _calls} = docker(root, "unavailable")
     assert {:error, %{"exit_code" => 7}} = DockerJobSandbox.stop_prepared_container(config)

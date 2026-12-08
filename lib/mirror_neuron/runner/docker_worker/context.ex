@@ -60,6 +60,15 @@ defmodule MirrorNeuron.Runner.DockerWorker.Context do
     end
   end
 
+  # A host-network worker cannot resolve the runtime network's service names.
+  defp core_runtime_environment(config) do
+    mode = config["network_mode"] || get_in(config, ["docker", "network_mode"])
+
+    if mode == "host",
+      do: Map.delete(System.get_env(), "MN_RUNTIME_MODEL_CONTROL_TARGET"),
+      else: System.get_env()
+  end
+
   def runtime_env(
         container_workdir,
         payloads_dir,
@@ -91,7 +100,7 @@ defmodule MirrorNeuron.Runner.DockerWorker.Context do
     |> Map.put("MN_EXECUTION_NODE", to_string(Node.self()))
     |> MirrorNeuron.Runner.ContextEnvironment.bind()
     |> MirrorNeuron.Runner.CoreEnvironment.docker_worker(
-      System.get_env(),
+      core_runtime_environment(config),
       MirrorNeuron.Grpc.Tokens.auth_token()
     )
   end
