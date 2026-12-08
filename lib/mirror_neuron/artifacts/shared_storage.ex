@@ -81,6 +81,22 @@ defmodule MirrorNeuron.Artifacts.SharedStorage do
 
   def finalize_terminal_job(_job_id, _manifest, _status), do: {:ok, []}
 
+  # A later step may run on another PC, so announce each finished step's files
+  # now. Readers already wait for replication; a failure here is not a step error.
+  def publish_step_outputs(%{"MN_JOB_SHARED_STORAGE_ROOT" => path}) do
+    with {:ok, submission} <- safe_submission_path(%{"submission_path" => path}),
+         outputs = Path.join(submission, "outputs"),
+         true <- File.dir?(outputs),
+         {:error, reason} <-
+           MirrorNeuron.Artifacts.SyncthingPublication.publish(root(), outputs) do
+      Logger.warning("failed to publish shared step outputs: #{inspect(reason)}")
+    end
+
+    :ok
+  end
+
+  def publish_step_outputs(_environment), do: :ok
+
   def publish_run_completion(manifest, run_id, status, epoch \\ 0)
 
   def publish_run_completion(manifest, run_id, status, epoch)

@@ -4,7 +4,7 @@ defmodule MirrorNeuron.Artifacts.SyncthingPublicationTest do
 
   setup do
     names =
-      ~w(MN_SYNCTHING_ENABLED MN_SYNCTHING_API_KEY MN_SYNCTHING_ADVERTISE_HOST MN_SYNCTHING_GUI_PORT MN_SYNCTHING_FOLDER_ID MN_SHARED_STORAGE_ROOT MN_RUNTIME_SHARED_STORAGE_ROOT)
+      ~w(MN_SYNCTHING_ENABLED MN_SYNCTHING_API_KEY MN_SYNCTHING_ADVERTISE_HOST MN_SYNCTHING_GUI_PORT MN_SYNCTHING_FOLDER_ID MN_SYNCTHING_API_HOST MN_SYNCTHING_API_PORT MN_SHARED_STORAGE_ROOT MN_RUNTIME_SHARED_STORAGE_ROOT)
 
     saved = Map.new(names, &{&1, System.get_env(&1)})
     System.put_env("MN_SYNCTHING_ENABLED", "auto")
@@ -75,6 +75,41 @@ defmodule MirrorNeuron.Artifacts.SyncthingPublicationTest do
     System.put_env("MN_SYNCTHING_ENABLED", "auto")
     System.delete_env("MN_SYNCTHING_API_KEY")
     assert :ok = SyncthingPublication.publish("/root", "/root/submissions/owned/outputs")
+  end
+
+  test "announces a finished step's outputs through the internal sidecar address" do
+    root =
+      Path.join(System.tmp_dir!(), "mn-step-publication-#{System.unique_integer([:positive])}")
+
+    submission = Path.join([root, "submissions", "owned"])
+    File.mkdir_p!(Path.join(submission, "outputs"))
+    System.put_env("MN_SHARED_STORAGE_ROOT", root)
+    System.delete_env("MN_RUNTIME_SHARED_STORAGE_ROOT")
+    on_exit(fn -> File.rm_rf(root) end)
+    {:ok, listener} = :gen_tcp.listen(0, [:binary, active: false, ip: {127, 0, 0, 1}])
+    {:ok, {_, port}} = :inet.sockname(listener)
+    # The advertised address belongs to peers; this process must not use it.
+    System.put_env("MN_SYNCTHING_ADVERTISE_HOST", "peer.invalid")
+    System.put_env("MN_SYNCTHING_API_HOST", "127.0.0.1")
+    System.put_env("MN_SYNCTHING_API_PORT", to_string(port))
+
+    server =
+      Task.async(fn ->
+        {:ok, socket} = :gen_tcp.accept(listener, 5_000)
+        {:ok, request} = :gen_tcp.recv(socket, 0, 5_000)
+        :gen_tcp.send(socket, "HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+        :gen_tcp.close(socket)
+        request
+      end)
+
+    environment = %{"MN_JOB_SHARED_STORAGE_ROOT" => submission}
+    assert :ok = MirrorNeuron.Artifacts.SharedStorage.publish_step_outputs(environment)
+    assert Task.await(server) =~ "sub=submissions%2Fowned%2Foutputs"
+    :gen_tcp.close(listener)
+
+    # A step without shared storage, or an unreachable sidecar, still succeeds.
+    assert :ok = MirrorNeuron.Artifacts.SharedStorage.publish_step_outputs(%{})
+    assert :ok = MirrorNeuron.Artifacts.SharedStorage.publish_step_outputs(environment)
   end
 
   test "rejects paths outside shared storage and the shared root itself" do

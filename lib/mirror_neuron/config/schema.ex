@@ -151,6 +151,10 @@ defmodule MirrorNeuron.Config.Schema do
       spec("MN_SYNCTHING_DEVICE_ID", :syncthing_device_id, :string, default: ""),
       spec("MN_SYNCTHING_ADVERTISE_HOST", :syncthing_advertise_host, :string, default: ""),
       spec("MN_SYNCTHING_GUI_PORT", :syncthing_gui_port, :integer, default: 58_384),
+      # How this process reaches its own sidecar, when that differs from the
+      # address advertised to peers (a container cannot use its own loopback).
+      spec("MN_SYNCTHING_API_HOST", :syncthing_api_host, :string, default: ""),
+      spec("MN_SYNCTHING_API_PORT", :syncthing_api_port, :string, default: ""),
       spec("MN_SYNCTHING_SYNC_PORT", :syncthing_sync_port, :integer, default: 22_000),
       spec(
         "MN_SYNCTHING_RESCAN_INTERVAL_SECONDS",

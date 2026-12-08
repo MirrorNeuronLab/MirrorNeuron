@@ -65,6 +65,10 @@ defmodule MirrorNeuron.Builtins.Executor.Invocation do
       {:ok, result} ->
         case Artifacts.await_structured_result(result, runner_config, context) do
           {:ok, result} ->
+            MirrorNeuron.Artifacts.SharedStorage.publish_step_outputs(
+              Map.get(runner_config, "environment", %{})
+            )
+
             if attempt > 1,
               do:
                 MirrorNeuron.Runtime.Signals.resolve(
