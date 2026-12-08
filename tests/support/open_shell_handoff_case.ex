@@ -28,7 +28,7 @@ defmodule MirrorNeuron.OpenShellHandoffCase do
       File.rm_rf!(root)
     end)
 
-    sdk = Path.expand("../mn-python-sdk", File.cwd!())
+    sdk = Path.expand("../mn-sdk/python", File.cwd!())
     worker = Path.join(root, "worker.py")
 
     File.write!(worker, """

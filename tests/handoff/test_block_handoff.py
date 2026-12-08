@@ -9,11 +9,9 @@ import sys
 import pytest
 
 HELPERS = Path(__file__).resolve().parents[2] / "priv/openshell_handoff"
-SDK = Path(__file__).resolve().parents[3] / "mn-python-sdk"
+SDK = Path(__file__).resolve().parents[3] / "mn-sdk/python"
 sys.path.insert(0, str(HELPERS))
 sys.path.insert(0, str(SDK))
-for package in (SDK / "packages").glob("*/src"):
-    sys.path.insert(0, str(package))
 
 from store import handle  # noqa: E402
 from worker import seal  # noqa: E402

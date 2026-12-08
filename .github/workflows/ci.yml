@@ -26,8 +26,8 @@ jobs:
           token: ${{ secrets.MN_GITHUB_TOKEN || secrets.GH_TOKEN || github.token }}
       - uses: actions/checkout@v4
         with:
-          repository: MirrorNeuronLab/mn-python-sdk
-          path: mirror-neuron-set/mn-python-sdk
+          repository: MirrorNeuronLab/mn-sdk
+          path: mirror-neuron-set/mn-sdk
           fetch-depth: 0
           token: ${{ secrets.MN_GITHUB_TOKEN || secrets.GH_TOKEN || github.token }}
       - uses: actions/checkout@v4

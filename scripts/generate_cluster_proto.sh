@@ -2,7 +2,7 @@
 # Regenerate the cluster contract in Core and its sibling Python SDK.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-sdk_dir="$(cd "${1:-../mn-python-sdk}" && pwd)"
+sdk_dir="$(cd "${1:-../mn-sdk/python}" && pwd)"
 mix deps.compile protobuf
 plugin="$(mktemp)"
 trap 'rm -f "$plugin"' EXIT

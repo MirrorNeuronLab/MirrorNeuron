@@ -2,7 +2,7 @@
 # Regenerate the public Job and observability bindings in Core and its sibling Python SDK.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-sdk_dir="${1:-../mn-python-sdk}"
+sdk_dir="${1:-../mn-sdk/python}"
 mix deps.compile protobuf
 plugin="$(mktemp)"
 trap 'rm -f "$plugin"' EXIT

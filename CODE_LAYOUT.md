@@ -124,16 +124,15 @@ mix test
 ```
 
 Python handoff tests execute the SDK wrappers through a fake OpenShell transport.
-They need the sibling `mn-python-sdk` checkout, including its common and
-blueprint-blocks packages, and a compatible Python environment (Python 3.12 is
-used for these checks). For an editable workspace, configure that interpreter
-and source roots before running the suite:
+They need the sibling `mn-sdk` checkout and a compatible Python environment
+(Python 3.12 is used for these checks). For an editable workspace, configure
+that interpreter and source root before running the suite:
 
 ```bash
 export MN_TEST_PYTHON=/absolute/path/to/python-environment/bin/python
 export PATH="$(dirname "$MN_TEST_PYTHON"):$PATH"
-mn_sdk_root="$(cd ../mn-python-sdk && pwd)"
-export PYTHONPATH="$mn_sdk_root:$mn_sdk_root/packages/common/src:$mn_sdk_root/packages/contracts/src:$mn_sdk_root/packages/blueprint-blocks/src${PYTHONPATH:+:$PYTHONPATH}"
+mn_sdk_root="$(cd ../mn-sdk/python && pwd)"
+export PYTHONPATH="$mn_sdk_root${PYTHONPATH:+:$PYTHONPATH}"
 mix test tests/e2e/runner/open_shell/handoff tests/unit/runner/open_shell/block_event_runner_test.exs
 ```
 

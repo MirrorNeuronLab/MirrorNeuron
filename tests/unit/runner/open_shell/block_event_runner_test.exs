@@ -19,7 +19,7 @@ defmodule MirrorNeuron.BlockEventRunnerTest do
     end)
 
     python = System.get_env("MN_TEST_PYTHON") || System.find_executable("python3")
-    sdk = System.get_env("MN_TEST_SDK_ROOT") || Path.expand("../mn-python-sdk")
+    sdk = System.get_env("MN_TEST_SDK_ROOT") || Path.expand("../mn-sdk/python")
     bundle = Path.join(root, "package")
     calls = Path.join(root, "calls")
 
@@ -27,7 +27,6 @@ defmodule MirrorNeuron.BlockEventRunnerTest do
     import json, sys
     from pathlib import Path
     sys.path.insert(0, #{Jason.encode!(sdk)})
-    for package in Path(#{Jason.encode!(sdk)}).glob('packages/*/src'): sys.path.insert(0, str(package))
     from mn_sdk.blueprints import read_blueprint, compile_blueprint
     from mn_sdk.blueprints.authoring import write_blueprint_definition
     from mn_sdk.blueprints.worker_descriptors import resolved_worker_descriptor

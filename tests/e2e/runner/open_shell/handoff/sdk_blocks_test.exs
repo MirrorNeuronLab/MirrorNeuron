@@ -4,7 +4,7 @@ defmodule MirrorNeuron.OpenShellArtifactHandoffTest.SdkBlocksTest do
   alias MirrorNeuron.Runner.OpenShell
 
   test "stock SDK block binding uses private run storage and verified artifact commits", ctx do
-    sdk = Path.expand("../mn-python-sdk")
+    sdk = Path.expand("../mn-sdk/python")
     domain = Path.join(ctx.root, "domain")
     File.mkdir_p!(domain)
     File.write!(Path.join(domain, "__init__.py"), "")
@@ -24,9 +24,7 @@ defmodule MirrorNeuron.OpenShellArtifactHandoffTest.SdkBlocksTest do
         return {'status': 'ready', 'evidence': raw.to_dict(), 'published_files': publication}
     """)
 
-    pythonpath =
-      [".", sdk | Path.wildcard(Path.join(sdk, "packages/*/src"))]
-      |> Enum.join(":")
+    pythonpath = Enum.join([".", sdk], ":")
 
     parameters = %{
       "revision" => "probe@1",
@@ -97,12 +95,10 @@ defmodule MirrorNeuron.OpenShellArtifactHandoffTest.SdkBlocksTest do
   end
 
   test "canonical stock block discovers its compiled descriptor in the private invocation", ctx do
-    sdk = Path.expand("../mn-python-sdk")
+    sdk = Path.expand("../mn-sdk/python")
     python = System.get_env("MN_TEST_PYTHON") || System.find_executable("python3")
 
-    pythonpath =
-      [".", sdk | Path.wildcard(Path.join(sdk, "packages/*/src"))]
-      |> Enum.join(":")
+    pythonpath = Enum.join([".", sdk], ":")
 
     source = Path.join(ctx.root, "source")
 
@@ -288,8 +284,8 @@ defmodule MirrorNeuron.OpenShellArtifactHandoffTest.SdkBlocksTest do
     import sys,os,json
     from dataclasses import asdict,replace
     from pathlib import Path
-    sdk=Path(#{Jason.encode!(Path.expand("../mn-python-sdk"))})
-    for p in sdk.glob('packages/*/src'): sys.path.insert(0,str(p))
+    sdk=Path(#{Jason.encode!(Path.expand("../mn-sdk/python"))})
+    sys.path.insert(0,str(sdk))
     from mn_sdk.integrations.block_worker import run
     from mn_sdk.step_runtime import StepContext
     os.environ['MN_SDK_COMPONENTS_JSON']='["blueprint-blocks"]'

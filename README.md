@@ -262,7 +262,7 @@ upgrade-required diagnostic. Model preparation and gateway commands also pass
 through Core, retaining their selected owner and operation deadlines.
 
 Regenerate the cluster contract and Python bindings with
-`bash scripts/generate_cluster_proto.sh ../mn-python-sdk` (requires protoc and uv).
+`bash scripts/generate_cluster_proto.sh ../mn-sdk/python` (requires protoc and uv).
 
 Owner-forwarded Job creation and executable-bundle replacement allow up to two
 minutes to persist payloads and initialize Job data. Metadata-only updates,
@@ -464,7 +464,7 @@ for deployment and replay boundaries.
 | --------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
 | **MirrorNeuron Core** — this repository                                                                               | Workflow execution, supervision, scheduling, persistence, runners, and gRPC services.          |
 | [mn-cli](https://github.com/MirrorNeuronLab/mn-cli)                                                                   | Install-facing runtime controls and blueprint, job, run, model, and node commands.             |
-| [mn-python-sdk](https://github.com/MirrorNeuronLab/mn-python-sdk)                                                     | Python integration, blueprint validation/compilation, bundle preparation, and runtime clients. |
+| [mn-sdk](https://github.com/MirrorNeuronLab/mn-sdk)                                                                   | Python integration, blueprint validation/compilation, bundle preparation, and runtime clients. |
 | [mn-api](https://github.com/MirrorNeuronLab/mn-api)                                                                   | REST gateway and streaming surfaces.                                                           |
 | [mn-web-ui](https://github.com/MirrorNeuronLab/mn-web-ui)                                                             | Browser-based runtime and workflow inspection.                                                 |
 | [mn-deploy](https://github.com/MirrorNeuronLab/mn-deploy)                                                             | Installation, Compose services, and release tooling.                                           |
@@ -889,7 +889,7 @@ The actual service step remains running until its owning lifecycle ends.
 Resource-aware admission, queueing, reclamation and idle Job transfers are described in [Run resource allocation](docs/resource-allocation.md).
 
 Regenerate the Job wire bindings in Core and the sibling SDK with
-`bash scripts/generate_job_proto.sh ../mn-python-sdk` (requires protoc and uv).
+`bash scripts/generate_job_proto.sh ../mn-sdk/python` (requires protoc and uv).
 
 ## Runtime delivery flows
 
