@@ -73,6 +73,7 @@ coverage/
 /project/project
 /protoc_install/
 /protoc-*.zip
+/.coverage
 
 # Environment / local machine overrides
 .env

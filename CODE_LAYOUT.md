@@ -82,13 +82,25 @@ contracts; this layout does not add a GPU reservation within a Job.
 | `monitor/`                    | Job/agent views, bounded projections, metrics and control actions                   | `MirrorNeuron.Monitor`                                     |
 | `runner/host_local/`          | Host command preparation, process ownership, streaming and uploads                  | `MirrorNeuron.Runner.HostLocal`                            |
 | `runner/docker_worker/`       | Container preparation, workspace, execution and output                              | `MirrorNeuron.Runner.DockerWorker`                         |
+| `runner/wasmtime/`            | WASI command execution, payload staging and WIT host services                       | `MirrorNeuron.Runner.Wasmtime`                             |
 | `runner/open_shell/`          | Sandbox invocation, transport, staging, uploads and policy paths                    | `MirrorNeuron.Runner.OpenShell`                            |
 | `builtins/executor/`          | Invocation, leases, event decoding, retry and artifact results                      | `MirrorNeuron.Builtins.Executor`                           |
 
 The paths above are relative to `lib/mirror_neuron/`. Job gRPC operations live in
-`lib/mirror_neuron_grpc/handlers/job/`, behind the existing
-`MirrorNeuron.Grpc.Handlers.Job` facade. Protobuf sources and generated bindings
-retain their existing locations.
+`lib/mirror_neuron/grpc/handlers/job/`, behind the existing
+`MirrorNeuron.Grpc.Handlers.Job` facade. Protobuf sources live in `proto/`;
+`scripts/generate_*_proto.sh` writes bindings to `lib/mirror_neuron/grpc/generated/`.
+
+## Runners and native code
+
+Every execution adapter lives under `lib/mirror_neuron/runner/`: the entry module
+is `runner/<adapter>.ex` and its implementation, including job sandboxes, is in
+`runner/<adapter>/`. Some modules there keep their `MirrorNeuron.Sandbox.*` names.
+
+Non-Elixir code that is compiled separately lives under `native/`, one directory
+per crate. `native/wasmtime-runner/` builds the `mn-wasmtime-runner` host binary
+used by `MirrorNeuron.Runner.Wasmtime`. Files needed at runtime without
+compilation live under `priv/`.
 
 ## Tests
 
@@ -122,7 +134,7 @@ export MN_TEST_PYTHON=/absolute/path/to/python-environment/bin/python
 export PATH="$(dirname "$MN_TEST_PYTHON"):$PATH"
 mn_sdk_root="$(cd ../mn-python-sdk && pwd)"
 export PYTHONPATH="$mn_sdk_root:$mn_sdk_root/packages/common/src:$mn_sdk_root/packages/contracts/src:$mn_sdk_root/packages/blueprint-blocks/src${PYTHONPATH:+:$PYTHONPATH}"
-mix test tests/e2e/runner/open_shell/handoff tests/unit/block_event_runner_test.exs
+mix test tests/e2e/runner/open_shell/handoff tests/unit/runner/open_shell/block_event_runner_test.exs
 ```
 
 The durable flow fixtures start their own supervision tree. `mn_test` runs them

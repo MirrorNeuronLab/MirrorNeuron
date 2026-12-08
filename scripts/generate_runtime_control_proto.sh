@@ -10,8 +10,8 @@ cat >"$plugin" <<EOF
 elixir -e 'Code.append_paths(Path.wildcard("$PWD/_build/dev/lib/*/ebin")); Application.load(:protobuf); Protobuf.Protoc.CLI.main([])'
 EOF
 chmod +x "$plugin"
-protoc -I proto --plugin="protoc-gen-elixir=$plugin" --elixir_out=plugins=grpc:lib/mirror_neuron_grpc proto/runtime_control.proto
-mix format lib/mirror_neuron_grpc/runtime_control.pb.ex
+protoc -I proto --plugin="protoc-gen-elixir=$plugin" --elixir_out=plugins=grpc:lib/mirror_neuron/grpc/generated proto/runtime_control.proto
+mix format lib/mirror_neuron/grpc/generated/runtime_control.pb.ex
 cp proto/runtime_control.proto "$sdk_dir/mn_sdk_shared/proto/runtime_control.proto"
 if [ -n "${PROTO_PYTHON:-}" ]; then
   "$PROTO_PYTHON" -m grpc_tools.protoc \

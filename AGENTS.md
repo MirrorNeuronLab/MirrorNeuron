@@ -43,10 +43,11 @@ Important paths:
   `lib/mirror_neuron/services/`, with matching tests in `tests/unit/services/`.
 - `lib/mirror_neuron/model_services/`, `monitor/`: model service discovery,
   requests, and bounded diagnostic projections.
-- `lib/mirror_neuron/runner/`, `sandbox/`, `execution/`: host, Docker,
-  OpenShell, sandbox, upload, and native ownership boundaries.
+- `lib/mirror_neuron/runner/`, `execution/`: host, Docker, Wasmtime,
+  OpenShell, sandbox, upload, and native ownership boundaries. The Rust
+  Wasmtime host binary is built from `native/wasmtime-runner/`.
 - `lib/mirror_neuron/artifacts/`: job artifacts and shared storage.
-- `lib/mirror_neuron_grpc/`, `proto/`: public gRPC handlers/contracts.
+- `lib/mirror_neuron/grpc/`, `proto/`: public gRPC handlers/contracts.
 - `config/`: defaults and runtime environment validation.
 - `tests/unit`, `tests/e2e`, `tests/api`: layered ExUnit coverage.
 
@@ -99,9 +100,9 @@ Important paths:
   persistence, backup, and recovery tests.
 - Distributed registration and remote calls live in
   `cluster/distributed_registry.ex` and `cluster/rpc.ex`.
-- Runners/sandbox: `runner/`, `sandbox/`, `execution/`,
+- Runners/sandbox: `runner/`, `execution/`,
   `scheduler/execution_pools/`, and runner and cleanup tests.
-- gRPC: `lib/mirror_neuron_grpc/`, `proto/`, API/gRPC handler tests. Update proto
+- gRPC: `lib/mirror_neuron/grpc/`, `proto/`, API/gRPC handler tests. Update proto
   sources and regenerate bindings together when the wire contract changes.
 
 ## Change and Verification Workflow

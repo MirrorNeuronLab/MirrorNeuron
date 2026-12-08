@@ -518,7 +518,7 @@ for the relevant setup. To test changes across an editable workspace, follow
 ```text
 config/                     Runtime configuration
 lib/mirror_neuron/          Runtime, persistence, federation, and runners
-lib/mirror_neuron_grpc/     gRPC handlers and generated bindings
+lib/mirror_neuron/grpc/     gRPC handlers and generated bindings
 proto/                      Public protobuf service contracts
 tests/                      Unit, E2E, and API tests
 scripts/                    Development and release helpers

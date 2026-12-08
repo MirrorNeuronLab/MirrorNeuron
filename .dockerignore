@@ -8,3 +8,6 @@ doc
 tmp
 test-results
 *.log
+protoc_install
+protoc-*.zip
+.coverage

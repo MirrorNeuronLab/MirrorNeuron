@@ -203,7 +203,7 @@ must not be used to decide which ports, devices, or capacity are available.
 
 - `MirrorNeuron`: in-process job, deployment, schedule, cluster, inspection,
   backup, and control facade.
-- `lib/mirror_neuron_grpc/` with `proto/*.proto`: remote control,
+- `lib/mirror_neuron/grpc/` with `proto/*.proto`: remote control,
   observability, job, cluster, and durable operation services.
 - executable job manifests and bundles accepted by `JobBundle`/`Manifest`.
 - Redis-backed job, cancellation, operation/event, delivery, schedule,

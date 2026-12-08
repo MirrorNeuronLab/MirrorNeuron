@@ -11,8 +11,8 @@ cat >"$plugin" <<EOF
 elixir -e 'Code.append_paths(Path.wildcard("$PWD/_build/dev/lib/*/ebin")); Application.load(:protobuf); Protobuf.Protoc.CLI.main([])'
 EOF
 chmod +x "$plugin"
-protoc -I proto --plugin="protoc-gen-elixir=$plugin" --elixir_out=plugins=grpc:lib/mirror_neuron_grpc proto/job.proto proto/observability.proto
-mix format lib/mirror_neuron_grpc/job.pb.ex lib/mirror_neuron_grpc/observability.pb.ex
+protoc -I proto --plugin="protoc-gen-elixir=$plugin" --elixir_out=plugins=grpc:lib/mirror_neuron/grpc/generated proto/job.proto proto/observability.proto
+mix format lib/mirror_neuron/grpc/generated/job.pb.ex lib/mirror_neuron/grpc/generated/observability.pb.ex
 cp proto/job.proto proto/observability.proto "$sdk_dir/mn_sdk/proto/"
 uv run --no-project --with grpcio-tools==1.82.1 python -m grpc_tools.protoc \
   -I proto --python_out="$sdk_dir/mn_sdk/proto" --grpc_python_out="$sdk_dir/mn_sdk/proto" proto/job.proto proto/observability.proto
