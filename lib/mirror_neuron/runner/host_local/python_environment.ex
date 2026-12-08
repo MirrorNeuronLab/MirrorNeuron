@@ -7,7 +7,8 @@ defmodule MirrorNeuron.Runner.HostLocal.PythonEnvironment do
   def ensure_python_environment(config, opts) do
     with {:ok, spec} <- python_environment_spec(config, opts) do
       case spec do
-        nil -> {:ok, nil}
+        # A prepared environment applies even when it needed no packages.
+        nil -> {:ok, declared_python_environment(config)}
         _spec -> prepared_python_environment_result(config)
       end
     end
@@ -21,6 +22,13 @@ defmodule MirrorNeuron.Runner.HostLocal.PythonEnvironment do
       _ ->
         {:error,
          "python_environment preparation is owned by mn-python-sdk/API/CLI; prepare the environment before submission and provide python_environment.path, MN_PYTHON_ENV, or VIRTUAL_ENV"}
+    end
+  end
+
+  defp declared_python_environment(config) do
+    case get_in(config, ["python_environment", "path"]) do
+      dir when is_binary(dir) and dir != "" -> python_environment(Path.expand(dir))
+      _ -> nil
     end
   end
 

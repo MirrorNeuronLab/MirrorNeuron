@@ -2,6 +2,16 @@ temp_dir = Application.fetch_env!(:mirror_neuron, :temp_dir)
 System.put_env("MN_TEMP_DIR", temp_dir)
 File.mkdir_p!(temp_dir)
 
+# Every component targets Python 3.12, but macOS puts an older `python3` first on PATH.
+python =
+  System.find_executable("python3.12") || raise "Python 3.12 is required to run these tests"
+
+python_bin = Path.join(temp_dir, "python-bin")
+File.mkdir_p!(python_bin)
+File.rm(Path.join(python_bin, "python3"))
+File.ln_s!(python, Path.join(python_bin, "python3"))
+System.put_env("PATH", python_bin <> ":" <> System.fetch_env!("PATH"))
+
 # Core's production runtime always has a node-local native SDK sidecar. Keep
 # component tests deterministic while still exercising the ownership calls
 # added to cancellation and runner cleanup: individual boundary tests replace

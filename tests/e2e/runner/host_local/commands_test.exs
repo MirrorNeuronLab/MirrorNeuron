@@ -192,6 +192,32 @@ defmodule MirrorNeuron.Runner.HostLocalTest.CommandsTest do
     end
   end
 
+  @tag :tmp_dir
+  test "runs inside a prepared environment that needed no packages", %{tmp_dir: root} do
+    python_env_dir = Path.join(root, "venv")
+    payloads_dir = Path.join(root, "payloads")
+    File.mkdir_p!(Path.join(payloads_dir, "worker"))
+    {_, 0} = System.cmd(System.find_executable("python3.12"), ["-m", "venv", python_env_dir])
+
+    config = %{
+      "upload_path" => "worker",
+      "upload_as" => "worker",
+      "workdir" => "/sandbox/job/worker",
+      "command" => ["python3", "-c", "import sys; print(sys.prefix)"],
+      "python_environment" => %{"path" => python_env_dir}
+    }
+
+    assert {:ok, %{"exit_code" => 0, "stdout" => stdout}} =
+             HostLocal.run(%{}, config,
+               job_id: "job-empty-environment",
+               agent_id: "agent-empty-environment",
+               bundle_root: root,
+               payloads_path: payloads_dir
+             )
+
+    assert stdout =~ "venv"
+  end
+
   test "runs the default no-command heredoc through the capture wrapper" do
     tmp_dir =
       Path.join(
