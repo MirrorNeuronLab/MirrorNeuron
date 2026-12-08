@@ -468,7 +468,7 @@ for deployment and replay boundaries.
 | [mn-api](https://github.com/MirrorNeuronLab/mn-api)                                                                   | REST gateway and streaming surfaces.                                                           |
 | [mn-web-ui](https://github.com/MirrorNeuronLab/mn-web-ui)                                                             | Browser-based runtime and workflow inspection.                                                 |
 | [mn-deploy](https://github.com/MirrorNeuronLab/mn-deploy)                                                             | Installation, Compose services, and release tooling.                                           |
-| [mn-agents](https://github.com/MirrorNeuronLab/mn-agents) / [mn-skills](https://github.com/MirrorNeuronLab/mn-skills) | Reusable agents and Python skill packages.                                                     |
+| [mn-motifs](https://github.com/MirrorNeuronLab/mn-motifs) / [mn-skills](https://github.com/MirrorNeuronLab/mn-skills) | Reusable workflow motifs, agent templates and Python skill packages.                           |
 | [Membrane](https://github.com/MirrorNeuronLab/Membrane)                                                               | Authoritative Markdown runtime memory and CPU DuckDB context retrieval through the SDK.        |
 | [mn-system-tests](https://github.com/MirrorNeuronLab/mn-system-tests)                                                 | Cross-component integration and system validation.                                             |
 

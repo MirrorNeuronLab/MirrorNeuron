@@ -38,8 +38,8 @@ jobs:
           token: ${{ secrets.MN_GITHUB_TOKEN || secrets.GH_TOKEN || github.token }}
       - uses: actions/checkout@v4
         with:
-          repository: MirrorNeuronLab/mn-agents
-          path: mirror-neuron-set/mn-agents
+          repository: MirrorNeuronLab/mn-motifs
+          path: mirror-neuron-set/mn-motifs
           fetch-depth: 0
           token: ${{ secrets.MN_GITHUB_TOKEN || secrets.GH_TOKEN || github.token }}
       - uses: actions/checkout@v4
