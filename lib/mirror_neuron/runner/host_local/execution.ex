@@ -4,6 +4,7 @@ defmodule MirrorNeuron.Runner.HostLocal.Execution do
   alias MirrorNeuron.Runner.HostLocal.Beacons
   alias MirrorNeuron.Runner.HostLocal.Command
   alias MirrorNeuron.Config
+  alias MirrorNeuron.Runner.CoreEnvironment
   alias MirrorNeuron.Runner.HostProcess
   alias MirrorNeuron.Runner.HostLocal.Ownership
   alias MirrorNeuron.Runner.HostLocal.Stream
@@ -107,7 +108,7 @@ defmodule MirrorNeuron.Runner.HostLocal.Execution do
           {:args, Enum.map(port_args, &String.to_charlist/1)},
           {:cd, String.to_charlist(workdir)},
           {:env,
-           Enum.map(env, fn {key, value} ->
+           Enum.map(CoreEnvironment.host_process(env), fn {key, value} ->
              {String.to_charlist(key),
               if(is_nil(value), do: false, else: String.to_charlist(value))}
            end)}

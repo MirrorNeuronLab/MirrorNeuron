@@ -18,7 +18,7 @@ defmodule MirrorNeuron.OpenShellArtifactHandoffTest.SdkBlocksTest do
         count.write_text(str(int(count.read_text()) + 1) if count.exists() else '1')
         raw = block.store.commit_bytes('evidence.bin', b'verified bytes')
         from mn_sdk.integrations.block_publication_files import publish_files
-        from mn_sdk_common.publication import ArtifactWrite
+        from mn_sdk.common.publication import ArtifactWrite
         publication = publish_files(block, [ArtifactWrite('report', 'reports/review.txt', b'verified report'),
             ArtifactWrite('view', 'views/review.html', b'optional view', required=False)])
         return {'status': 'ready', 'evidence': raw.to_dict(), 'published_files': publication}

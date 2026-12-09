@@ -5,7 +5,9 @@ defmodule MirrorNeuron.Runtime.JobCoordinator.Processes do
 
   alias MirrorNeuron.ServiceRegistry
 
-  def wait_for_agents_ready(state, timeout_ms \\ 20_000) do
+  @default_agent_ready_timeout_ms 20_000
+
+  def wait_for_agents_ready(state, timeout_ms \\ agent_ready_timeout_ms()) do
     started_at = System.monotonic_time(:millisecond)
     do_wait_for_agents_ready(state, started_at, timeout_ms)
   end
@@ -122,6 +124,14 @@ defmodule MirrorNeuron.Runtime.JobCoordinator.Processes do
       :missing
   end
 
+  defp agent_ready_timeout_ms do
+    Application.get_env(
+      :mirror_neuron,
+      :job_agent_ready_timeout_ms,
+      @default_agent_ready_timeout_ms
+    )
+  end
+
   defp do_wait_for_agents_ready(state, started_at, timeout_ms) do
     missing_agents = Enum.reject(state.agent_ids, &agent_ready?(state, &1))
 
@@ -129,9 +139,10 @@ defmodule MirrorNeuron.Runtime.JobCoordinator.Processes do
       [] ->
         :ok
 
-      missing ->
+      [first_missing | _] = missing ->
         if System.monotonic_time(:millisecond) - started_at > timeout_ms do
-          {:error, "timed out waiting for agents to register: #{Enum.join(missing, ", ")}"}
+          detail = "timed out waiting for agents to register: #{Enum.join(missing, ", ")}"
+          {:error, {:agent_lost, first_missing, detail}}
         else
           Process.sleep(25)
           do_wait_for_agents_ready(state, started_at, timeout_ms)

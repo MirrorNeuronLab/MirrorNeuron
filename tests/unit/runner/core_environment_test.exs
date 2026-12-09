@@ -2,6 +2,24 @@ defmodule MirrorNeuron.Runner.CoreEnvironmentTest do
   use ExUnit.Case, async: true
   alias MirrorNeuron.Runner.CoreEnvironment
 
+  test "host processes unset control credentials in map or list form" do
+    for environment <- [
+          %{"MN_RUNTIME_CONTROL_TOKEN" => "control", "MN_JOB_ID" => "job-1"},
+          [{"MN_RUNTIME_CONTROL_TOKEN", "control"}, {"MN_JOB_ID", "job-1"}]
+        ] do
+      bound = CoreEnvironment.host_process(environment)
+
+      assert bound["MN_JOB_ID"] == "job-1"
+
+      for name <- ~w(MN_AUTH_TOKEN MN_GRPC_ADMIN_TOKEN MN_RUNTIME_CONTROL_TOKEN),
+          variable <- [name, name <> "_FILE"] do
+        assert Map.fetch!(bound, variable) == nil
+      end
+
+      refute Map.has_key?(bound, "MN_GRPC_AUTH_TOKEN")
+    end
+  end
+
   test "an execution owner replaces the complete submitted Core connection" do
     saved = %{
       "MN_GRPC_TARGET" => "127.0.0.1:1",

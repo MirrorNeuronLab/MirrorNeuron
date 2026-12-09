@@ -13,6 +13,7 @@ defmodule MirrorNeuron.Runtime.JobCoordinator.Bootstrap do
   alias MirrorNeuron.Runtime.JobCoordinator.Pause
   alias MirrorNeuron.Runtime.JobCoordinator.Policy
   alias MirrorNeuron.Runtime.JobCoordinator.Processes
+  alias MirrorNeuron.Runtime.JobCoordinator.Recovery
   alias MirrorNeuron.Runtime.JobCoordinator.Services
   alias MirrorNeuron.Runtime.JobCoordinator.Snapshots
   alias MirrorNeuron.Runtime.JobCoordinator.Topology
@@ -172,7 +173,7 @@ defmodule MirrorNeuron.Runtime.JobCoordinator.Bootstrap do
         {:stop, :normal, paused_state}
 
       {:error, reason, failed_state} ->
-        fail_bootstrap(failed_state, reason)
+        abort_bootstrap(failed_state, reason)
     end
   end
 
@@ -186,7 +187,7 @@ defmodule MirrorNeuron.Runtime.JobCoordinator.Bootstrap do
         {:noreply, schedule_submission_storage_check(waiting_state)}
 
       {:error, reason, failed_state} ->
-        fail_bootstrap(failed_state, reason)
+        abort_bootstrap(failed_state, reason)
     end
   end
 
@@ -208,11 +209,23 @@ defmodule MirrorNeuron.Runtime.JobCoordinator.Bootstrap do
         {:noreply, Health.schedule_runtime_timers(next_state)}
 
       {:error, reason, failed_state} ->
-        fail_bootstrap(failed_state, reason)
+        abort_bootstrap(failed_state, reason)
     end
   end
 
-  defp fail_bootstrap(state, reason) do
+  # A worker lost while its attempt starts is handled like one the health check
+  # finds missing later, so the restart policy decides. Restored and
+  # operator-authorized attempts have no restart budget to bound that.
+  defp abort_bootstrap(state, {:agent_lost, agent_id, detail}) do
+    if MirrorNeuron.Runtime.OwnerCheckpoint.restoring?(state.opts) or
+         Keyword.get(state.opts, :manual_resume, false) do
+      abort_bootstrap(state, detail)
+    else
+      Recovery.restart_clean_attempt(state, {:agent_missing, agent_id, detail})
+    end
+  end
+
+  defp abort_bootstrap(state, reason) do
     failed_state =
       Finalization.finalize_job(state, "failed", %{error: reason}, :job_failed, %{reason: reason})
 

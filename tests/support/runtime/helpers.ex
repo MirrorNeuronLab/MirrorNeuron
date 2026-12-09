@@ -56,25 +56,13 @@ defmodule MirrorNeuron.RuntimeFixtures.Helpers do
            |> Enum.map(& &1["id"]) == ["router_worker", "sink_worker"]
   end
 
-  def worker_pid(job_id) do
-    match?(
-      [{_pid, _}],
-      Horde.Registry.lookup(MirrorNeuron.DistributedRegistry, {:agent, job_id, "worker"})
-    )
-  end
-
-  def replacement_worker_pid?(job_id, previous_pid) do
-    case Horde.Registry.lookup(MirrorNeuron.DistributedRegistry, {:agent, job_id, "worker"}) do
-      [{pid, _}] when pid != previous_pid -> Process.alive?(pid)
-      _ -> false
-    end
-  end
-
-  def attempt_started?(job_id, attempt) do
+  # `job_running` is published once every worker of the attempt has started.
+  # `job_attempt_started` only says that the coordinator process exists.
+  def attempt_running?(job_id, attempt) do
     case MirrorNeuron.events(job_id) do
       {:ok, events} ->
         Enum.any?(events, fn event ->
-          event["type"] == "job_attempt_started" and event["attempt"] == attempt
+          event["type"] == "job_running" and event["attempt"] == attempt
         end)
 
       _ ->
@@ -101,21 +89,6 @@ defmodule MirrorNeuron.RuntimeFixtures.Helpers do
       [{pid, _meta}] -> pid
       _ -> flunk("job coordinator was not registered for #{job_id}")
     end
-  end
-
-  def trigger_missing_agent_health_check(job_id, agent_id, dead_pid) do
-    wait_until(
-      fn ->
-        not Process.alive?(dead_pid) and agent_unregistered?(job_id, agent_id)
-      end,
-      2_000
-    )
-
-    coordinator = job_coordinator_pid(job_id)
-    timer_ref = :sys.get_state(coordinator).health_check_timer_ref
-    assert is_reference(timer_ref)
-    assert is_integer(Process.read_timer(timer_ref))
-    send(coordinator, :health_check)
   end
 
   def job_runner_pid(job_id, fail? \\ true) do
@@ -269,9 +242,6 @@ defmodule MirrorNeuron.RuntimeFixtures.Helpers do
         :ok
     end
   end
-
-  def restore_application_env(key, nil), do: Application.delete_env(:mirror_neuron, key)
-  def restore_application_env(key, value), do: Application.put_env(:mirror_neuron, key, value)
 
   def agent_unregistered?(job_id, agent_id) do
     Horde.Registry.lookup(MirrorNeuron.DistributedRegistry, {:agent, job_id, agent_id}) == []

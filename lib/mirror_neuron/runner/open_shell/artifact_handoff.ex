@@ -1,6 +1,6 @@
 defmodule MirrorNeuron.Runner.OpenShellArtifactHandoff do
   @moduledoc "Core-owned durable OpenShell execution and artifact publication."
-  alias MirrorNeuron.Runner.{OpenShell, OpenShellArtifactStore, Result}
+  alias MirrorNeuron.Runner.{CoreEnvironment, OpenShell, OpenShellArtifactStore, Result}
   alias MirrorNeuron.Sandbox.OpenShellJobSandbox
   alias MirrorNeuron.Runner.OpenShellArtifactTransfer, as: Transfer
   alias MirrorNeuron.Persistence.RedisStore
@@ -246,7 +246,7 @@ defmodule MirrorNeuron.Runner.OpenShellArtifactHandoff do
         do: File.cp!(Path.join(OpenShellArtifactStore.helper_dir(), name), Path.join(dir, name))
 
     environment =
-      (config["environment"] || %{})
+      CoreEnvironment.sandbox_worker(config["environment"] || %{})
       |> Map.merge(MirrorNeuron.Runner.WorkflowEnvironment.from_options(opts))
       |> Map.merge(%{
         "MN_AGENT_BEACON_STDOUT_PREFIX" => "__MN_AGENT_BEACON__",

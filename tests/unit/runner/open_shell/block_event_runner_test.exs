@@ -30,8 +30,8 @@ defmodule MirrorNeuron.BlockEventRunnerTest do
     from mn_sdk.blueprints import read_blueprint, compile_blueprint
     from mn_sdk.blueprints.authoring import write_blueprint_definition
     from mn_sdk.blueprints.worker_descriptors import resolved_worker_descriptor
-    import mn_sdk, mn_sdk_common, mn_blueprint_blocks
-    for module in (mn_sdk, mn_sdk_common, mn_blueprint_blocks):
+    import mn_sdk, mn_sdk.common, mn_sdk.blocks
+    for module in (mn_sdk, mn_sdk.common, mn_sdk.blocks):
         assert Path(module.__file__).resolve().is_relative_to(Path(#{Jason.encode!(sdk)}).resolve())
     root = Path(#{Jason.encode!(bundle)})
     write_blueprint_definition(root, {
@@ -51,7 +51,7 @@ defmodule MirrorNeuron.BlockEventRunnerTest do
     (domain/'__init__.py').write_text('')
     (domain/'events.py').write_text('''from pathlib import Path
     from mn_sdk.integrations.block_publication_files import publish_files
-    from mn_sdk_common.publication import ArtifactWrite
+    from mn_sdk.common.publication import ArtifactWrite
     def process(context, work):
         assert '/local/runs/actual-run' in str(context.store.run_dir)
         path = Path(#{Jason.encode!(calls)})

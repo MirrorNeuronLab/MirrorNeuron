@@ -62,6 +62,11 @@ defmodule MirrorNeuron.Runtime.JobCoordinator.Workers do
         {:error, {:target_node_unavailable, target_node}} ->
           {:halt, {:error, {:target_node_unavailable, target_node, node.node_id}}}
 
+        # Killed from outside while starting, as opposed to refusing to start.
+        {:error, :killed} ->
+          detail = "failed to start agent #{node.node_id}: :killed"
+          {:halt, {:error, {:agent_lost, node.node_id, detail}}}
+
         {:error, reason} ->
           {:halt, {:error, "failed to start agent #{node.node_id}: #{inspect(reason)}"}}
       end

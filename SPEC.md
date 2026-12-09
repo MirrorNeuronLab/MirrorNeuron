@@ -533,6 +533,13 @@ operation. Acknowledgement removes the index entry but retains the durable
 cancellation record for audit.
 Pause, resume, cancel, backup, restore, deployment, and schedule operations
 preserve event/status coherence.
+A worker lost while an attempt is starting is handled like one found missing
+later: the Run takes a clean restart under its restart policy and recovery
+safety rules. This covers a worker killed during initialization and a started
+worker that is not registered when the readiness wait ends. A worker that
+returns an error or crashes during initialization still fails the Run. So does a
+startup loss in an attempt restored from a checkpoint or resumed by an operator,
+because no restart budget bounds those attempts.
 Paused workflows preserve remaining step, child-workflow, heartbeat, and retry
 time budgets. Pause cancels pending recovery work; recovery and deployment
 requests cannot start agents while paused. Pause and resume wait for interrupted
@@ -720,6 +727,12 @@ environment/config, captures a structured result, registers durable artifacts,
 and cleans up only owned resources. HostLocal commands run in an owned process
 group when the host supports it; cancellation, owner termination, timeout, and
 missed-beacon failure terminate that command before releasing the runner.
+HostLocal and OpenShell remove `MN_AUTH_TOKEN`, `MN_GRPC_ADMIN_TOKEN`,
+`MN_RUNTIME_CONTROL_TOKEN` and their `_FILE` forms from every worker's
+environment, whether inherited, set in `environment` or named in `pass_env`.
+`MN_GRPC_AUTH_TOKEN` is not affected. For HostLocal this stops accidental
+disclosure; it is not isolation. HostLocal runs trusted code as Core's own user,
+which can still read Core's process environment.
 The published Core image provides Python 3.12 for HostLocal blueprint commands.
 When a prepared `python_environment` is attached, HostLocal resolves console
 script entrypoints from that environment's `bin` directory before the Core

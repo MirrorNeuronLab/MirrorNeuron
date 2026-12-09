@@ -3,6 +3,7 @@ defmodule MirrorNeuron.Runner.OpenShell.Command do
 
   alias MirrorNeuron.Config
   alias MirrorNeuron.Message
+  alias MirrorNeuron.Runner.CoreEnvironment
   alias MirrorNeuron.Runner.OpenShell.Settings
   alias MirrorNeuron.Runner.OpenShell.Uploads
   alias MirrorNeuron.Runner.OpenShell.Workspace
@@ -151,9 +152,7 @@ defmodule MirrorNeuron.Runner.OpenShell.Command do
     explicit =
       config
       |> Map.get("environment", %{})
-      |> Enum.map(fn {key, value} ->
-        "export #{sanitize_env_key(key)}=#{shell_escape(to_string(value))}"
-      end)
+      |> Enum.map(fn {key, value} -> {sanitize_env_key(key), to_string(value)} end)
 
     passthrough =
       config
@@ -163,12 +162,13 @@ defmodule MirrorNeuron.Runner.OpenShell.Command do
 
         case System.get_env(env_key) do
           nil -> []
-          value -> ["export #{env_key}=#{shell_escape(value)}"]
+          value -> [{env_key, value}]
         end
       end)
 
     (explicit ++ passthrough)
-    |> Enum.join("\n")
+    |> CoreEnvironment.sandbox_worker()
+    |> Enum.map_join("\n", fn {key, value} -> "export #{key}=#{shell_escape(value)}" end)
   end
 
   defp sanitize_env_key(key) do

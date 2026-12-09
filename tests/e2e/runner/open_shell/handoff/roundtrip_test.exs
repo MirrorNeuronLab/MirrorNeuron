@@ -33,6 +33,34 @@ defmodule MirrorNeuron.OpenShellArtifactHandoffTest.RoundtripTest do
     assert File.read!(Path.join(ctx.root, "calls")) == "1"
   end
 
+  test "control credentials in a saved definition do not reach the sandbox worker", ctx do
+    worker = Path.join(ctx.root, "worker.py")
+    original = File.read!(worker)
+
+    File.write!(
+      worker,
+      """
+      import os
+      assert 'MN_RUNTIME_CONTROL_TOKEN' not in os.environ
+      assert 'MN_GRPC_ADMIN_TOKEN_FILE' not in os.environ
+      assert os.environ['MN_GRPC_AUTH_TOKEN'] == 'client-value'
+      """ <> original
+    )
+
+    config =
+      update_in(
+        ctx.config,
+        ["environment"],
+        &Map.merge(&1, %{
+          "MN_RUNTIME_CONTROL_TOKEN" => "saved-definition-value",
+          "MN_GRPC_ADMIN_TOKEN_FILE" => "/saved/definition/path",
+          "MN_GRPC_AUTH_TOKEN" => "client-value"
+        })
+      )
+
+    assert {:ok, _result} = OpenShell.run(%{}, config, ctx.opts)
+  end
+
   test "stable Job identity reaches the worker while receipts retain physical ownership", ctx do
     worker = Path.join(ctx.root, "worker.py")
     original = File.read!(worker)

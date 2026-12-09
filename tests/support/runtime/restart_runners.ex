@@ -156,3 +156,26 @@ defmodule MirrorNeuron.RuntimeTest.FailOnceServiceRunner do
     end
   end
 end
+
+defmodule MirrorNeuron.RuntimeTest.HeldStartAgent do
+  # Module-agent delegate whose start waits for the observing test, which can
+  # release, refuse or kill it while the attempt is still starting.
+  use MirrorNeuron.AgentTemplate
+
+  def observer, do: :held_start_observer
+
+  @impl true
+  def init(_node) do
+    send(observer(), {:agent_starting, self()})
+
+    receive do
+      :start -> {:ok, %{}}
+      :refuse -> {:error, :refused_to_start}
+    after
+      5_000 -> {:error, :start_not_released}
+    end
+  end
+
+  @impl true
+  def handle_message(_message, state, _context), do: {:ok, state, []}
+end
