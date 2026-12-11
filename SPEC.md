@@ -1385,6 +1385,10 @@ measured in the deployment environment.
 
 ## Runner adapters and worker state
 
+Runner credential redaction matches credential names ending in `TOKEN`, `SECRET`,
+`KEY`, `COOKIE`, `PASSWORD` or `PASSWD`. Capability flags and token budgets are
+configuration, so their values must not replace ordinary worker output bytes.
+
 Core controls sibling Podman containers with the remote CLI and a mounted Podman API socket. Existing DockerWorker and DockerCompose manifest identifiers select these executors.
 
 `MirrorNeuron.Runner` dispatches native (HostLocal), DockerWorker, OpenShell and DockerCompose invocations under the same Run admission fence. Each adapter owns its command supervision and translates pause, finish and retirement into operations on its prepared resources. A Compose project is identified by its recorded owner and project name. A batch pause retains the Run reservation. A service pause stops its active workers and keeps inference services declared with `config.compose.model_service: true` on the reserved node. Resume reuses the model. Finish and retirement tear down the owned project. An interrupted stop remains retryable, and terminal cleanup releases model residency only after the owned work stops.

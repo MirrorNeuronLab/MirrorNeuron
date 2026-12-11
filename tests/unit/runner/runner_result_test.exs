@@ -35,6 +35,28 @@ defmodule MirrorNeuron.Runner.ResultTest do
     assert Result.sanitize(:ok) == :ok
   end
 
+  test "capability flags and token budgets do not corrupt structured worker output" do
+    settings = %{
+      "MN_ENABLE_HOST_SECRET_TESTS" => "1",
+      "MN_CONTEXT_MAX_TOKENS" => "128",
+      "MN_TOKENIZER_PARALLELISM" => "true"
+    }
+
+    previous = Map.new(settings, fn {key, _} -> {key, System.get_env(key)} end)
+    on_exit(fn -> Enum.each(previous, fn {key, value} -> restore_env(key, value) end) end)
+    System.put_env(settings)
+
+    output = %{
+      "outputs" => %{"contract" => "mn.context.text.v1", "count" => 128, "ok" => true},
+      "artifacts" => [],
+      "metrics" => %{},
+      "status" => "completed"
+    }
+
+    result = Result.sanitize(%{"stdout" => Jason.encode!(output)})
+    assert Jason.decode!(result["stdout"]) == output
+  end
+
   defp restore_env(key, nil), do: System.delete_env(key)
   defp restore_env(key, value), do: System.put_env(key, value)
 end

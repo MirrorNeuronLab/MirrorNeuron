@@ -18,7 +18,8 @@ defmodule MirrorNeuron.Runner.Result do
   def redact_secrets(text) when is_binary(text) do
     System.get_env()
     |> Enum.filter(fn {key, value} ->
-      value != "" and String.match?(key, ~r/(TOKEN|SECRET|KEY|COOKIE|PASSWORD)/i)
+      value != "" and
+        String.match?(key, ~r/(?:^|_)(?:TOKEN|SECRET|KEY|COOKIE|PASSWORD|PASSWD)\z/i)
     end)
     |> Enum.reduce(text, fn {_key, value}, acc -> String.replace(acc, value, "[REDACTED]") end)
   end
