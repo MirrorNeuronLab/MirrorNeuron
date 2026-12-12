@@ -375,6 +375,76 @@ defmodule MirrorNeuron.Runner.WitServicesTest do
              WasmtimePayload.stage_run_inputs(prefix, target <> "-retry", "workflow", opts)
   end
 
+  test "stages admitted files alongside folders and as a single input", %{
+    root: root,
+    record: record
+  } do
+    prefix = "mn_local_inputs"
+    input = Path.join(root, "submissions/sub/inputs")
+    File.mkdir_p!(Path.join(input, prefix <> "/case"))
+    File.write!(Path.join(input, prefix <> "/case/source.txt"), "source")
+    matter = Path.join(input, prefix <> "/matter.json")
+    File.write!(matter, "{}")
+
+    inventory = [
+      %{
+        "payload_path" => prefix <> "/case",
+        "files" => [
+          %{
+            "relative_path" => "source.txt",
+            "size_bytes" => 6,
+            "sha256" => WitArtifacts.digest("source")
+          }
+        ]
+      },
+      %{
+        "payload_path" => prefix <> "/matter.json",
+        "files" => [
+          %{
+            "relative_path" => "matter.json",
+            "size_bytes" => 2,
+            "sha256" => WitArtifacts.digest("{}")
+          }
+        ]
+      }
+    ]
+
+    record =
+      put_in(record, ["manifest", "metadata", "mn_local_inputs"], %{"folders" => inventory})
+
+    assert {:ok, _} = RedisStore.persist_job("execution", record)
+    opts = [job_id: "execution"]
+    target = Path.join(root, "mixed-inputs")
+    assert :ok = WasmtimePayload.stage_run_inputs(prefix, target, "workflow", opts)
+    assert File.read!(Path.join(target, "case/source.txt")) == "source"
+    assert File.read!(Path.join(target, "matter.json")) == "{}"
+    assert {:error, :eexist} = WasmtimePayload.stage_run_inputs(prefix, target, "workflow", opts)
+
+    single = Path.join(root, "single-input")
+
+    assert :ok =
+             WasmtimePayload.stage_run_inputs(prefix <> "/matter.json", single, "workflow", opts)
+
+    assert File.read!(single) == "{}"
+
+    File.write!(matter, "[]")
+
+    assert {:error, :staged_input_integrity_error} =
+             WasmtimePayload.stage_run_inputs(prefix, target <> "-corrupt", "workflow", opts)
+
+    File.write!(matter, "{}")
+
+    bad =
+      put_in(record, ["manifest", "metadata", "mn_local_inputs", "folders"], [
+        put_in(Enum.at(inventory, 1), ["files", Access.at(0), "relative_path"], "other.json")
+      ])
+
+    assert {:ok, _} = RedisStore.persist_job("execution", bad)
+
+    assert {:error, :staged_input_integrity_error} =
+             WasmtimePayload.stage_run_inputs(prefix, target <> "-wrong-name", "workflow", opts)
+  end
+
   test "commits and publishes verified run files through Core", %{root: root, record: record} do
     data = "<html>Run</html>"
     path = "web/report name.html"

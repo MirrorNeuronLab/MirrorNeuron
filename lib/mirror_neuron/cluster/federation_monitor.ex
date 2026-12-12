@@ -77,7 +77,7 @@ defmodule MirrorNeuron.Cluster.FederationMonitor do
         acc = start_task(acc, name, :probe)
         peer = Map.get(acc.peers, name, initial_peer(now))
 
-        if peer.next_sync <= now do
+        if peer.available != false and peer.next_sync <= now do
           start_task(acc, name, :sync)
         else
           acc
@@ -93,7 +93,7 @@ defmodule MirrorNeuron.Cluster.FederationMonitor do
       {nil, _} ->
         {:noreply, state}
 
-      {{name, kind}, remaining} ->
+      {{name, kind, _pid}, remaining} ->
         Process.demonitor(ref, [:flush])
         {:noreply, finish_task(%{state | tasks: remaining}, name, kind, result)}
     end
@@ -104,7 +104,7 @@ defmodule MirrorNeuron.Cluster.FederationMonitor do
       {nil, _} ->
         {:noreply, state}
 
-      {{name, kind}, remaining} ->
+      {{name, kind, _pid}, remaining} ->
         {:noreply, finish_task(%{state | tasks: remaining}, name, kind, {:error, reason})}
     end
   end
@@ -117,13 +117,30 @@ defmodule MirrorNeuron.Cluster.FederationMonitor do
   def handle_info(_message, state), do: {:noreply, state}
 
   defp start_task(state, name, kind) do
-    if Enum.any?(state.tasks, fn {_ref, entry} -> entry == {name, kind} end) do
+    if Enum.any?(state.tasks, fn {_ref, {peer, operation, _pid}} ->
+         peer == name and operation == kind
+       end) do
       state
     else
       work = if kind == :probe, do: state.probe, else: state.sync
       task = Task.Supervisor.async_nolink(state.task_supervisor, fn -> work.(name) end)
-      %{state | tasks: Map.put(state.tasks, task.ref, {name, kind})}
+      %{state | tasks: Map.put(state.tasks, task.ref, {name, kind, task.pid})}
     end
+  end
+
+  defp stop_sync(state, name) do
+    tasks =
+      Enum.reduce(state.tasks, %{}, fn
+        {ref, {^name, :sync, pid}}, remaining ->
+          Task.Supervisor.terminate_child(state.task_supervisor, pid)
+          Process.demonitor(ref, [:flush])
+          remaining
+
+        {ref, task}, remaining ->
+          Map.put(remaining, ref, task)
+      end)
+
+    %{state | tasks: tasks}
   end
 
   defp finish_task(state, name, kind, result) do
@@ -151,7 +168,6 @@ defmodule MirrorNeuron.Cluster.FederationMonitor do
             })
 
           # A confirmed recovery invalidates the offline projection retry timer.
-          # start_task keeps an already-running sync for this peer.
           if available == true and (peer.available == false or registered_available == false),
             do: start_task(updated, name, :sync),
             else: updated
@@ -170,7 +186,12 @@ defmodule MirrorNeuron.Cluster.FederationMonitor do
               peer.available
             end
 
-          put_in(state.peers[name], %{peer | failures: failures, available: available})
+          updated = put_in(state.peers[name], %{peer | failures: failures, available: available})
+
+          # An inventory request made before a partition can remain blocked on
+          # a dead transport. Retire it once the owner is confirmed offline so
+          # recovery starts a fresh sync rather than waiting for that timeout.
+          if available == false, do: stop_sync(updated, name), else: updated
 
         {:sync, {:ok, _}} ->
           put_in(state.peers[name], %{peer | sync_failures: 0, next_sync: now + @interval})

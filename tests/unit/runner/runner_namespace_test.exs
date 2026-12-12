@@ -125,4 +125,24 @@ defmodule MirrorNeuron.RunnerNamespaceTest do
     refute MirrorNeuron.Runner.resumable_after_stop?(Map.put(worker, "unsafe", true))
     refute MirrorNeuron.Runner.resumable_after_stop?(Map.delete(worker, "environment"))
   end
+
+  test "explicit resume can restart declared idempotent Wasm workers after confirmed stop" do
+    worker = %{
+      "runner_module" => "MirrorNeuron.Runner.Wasmtime",
+      "wasm_component" => "worker.wasm",
+      "idempotent" => true,
+      "safe_to_retry" => true,
+      "side_effect" => "read"
+    }
+
+    assert MirrorNeuron.Runner.control_profile(worker) == %{
+             restart_after_stop: true,
+             readiness: :invocation
+           }
+
+    refute MirrorNeuron.Runner.resumable_after_stop?(Map.delete(worker, "idempotent"))
+    refute MirrorNeuron.Runner.resumable_after_stop?(Map.put(worker, "unsafe", true))
+    refute MirrorNeuron.Runner.resumable_after_stop?(Map.put(worker, "side_effects", "external"))
+    refute MirrorNeuron.Runner.resumable_after_stop?(Map.put(worker, "safe_to_retry", false))
+  end
 end

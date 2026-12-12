@@ -19,22 +19,48 @@ defmodule MirrorNeuron.Sandbox.WasmtimePayload do
 
     case owner_call(owner, :run_input_inventory, [execution, workflow, name]) do
       {:ok, root, folders} ->
-        with :ok <- File.mkdir(target) do
+        with {:error, :enoent} <- File.lstat(target) do
           Enum.reduce_while(folders, :ok, fn folder, :ok ->
             base = folder["payload_path"]
-            dest = Path.join(target, Path.relative_to(base, name))
 
-            with :ok <- File.mkdir_p(dest),
-                 :ok <- copy_inventory(owner, root, base, dest, folder["files"]) do
-              {:cont, :ok}
-            else
+            dest =
+              if base == name, do: target, else: Path.join(target, Path.relative_to(base, name))
+
+            case copy_admitted_input(owner, root, base, dest, folder["files"]) do
+              :ok -> {:cont, :ok}
               error -> {:halt, error}
             end
           end)
+        else
+          {:ok, _} -> {:error, :eexist}
+          error -> error
         end
 
       result ->
         result
+    end
+  end
+
+  defp copy_admitted_input(owner, root, base, dest, rows) do
+    case read(owner, root, base) do
+      {:directory, _} ->
+        with :ok <- File.mkdir_p(dest),
+             do: copy_inventory(owner, root, base, dest, rows)
+
+      {:file, bytes} ->
+        with [row] when is_map(row) <- rows,
+             true <- row["relative_path"] == Path.basename(base),
+             true <- byte_size(bytes) == row["size_bytes"],
+             true <- WitArtifacts.digest(bytes) == row["sha256"],
+             :ok <- File.mkdir_p(Path.dirname(dest)),
+             :ok <- File.write(dest, bytes, [:exclusive]) do
+          :ok
+        else
+          _ -> {:error, :staged_input_integrity_error}
+        end
+
+      error ->
+        error
     end
   end
 

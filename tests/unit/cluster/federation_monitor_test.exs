@@ -156,6 +156,56 @@ defmodule MirrorNeuron.Cluster.FederationMonitorTest do
     await_sync_failures(monitor, 0)
   end
 
+  test "a confirmed partition retires blocked inventory work before recovery", %{
+    supervisor: supervisor
+  } do
+    test_pid = self()
+    outcomes = start_supervised!({Agent, fn -> [:timeout, :timeout, :timeout, :timeout, :ok] end})
+
+    probe = fn _ ->
+      outcome = Agent.get_and_update(outcomes, fn [head | tail] -> {head, tail} end)
+      send(test_pid, {:probe_result, outcome})
+      if outcome == :ok, do: :ok, else: {:error, outcome}
+    end
+
+    sync = fn _ ->
+      send(test_pid, {:sync_started, self()})
+
+      receive do
+        :release_sync -> {:ok, %{}}
+      end
+    end
+
+    monitor = start_monitor(supervisor, probe, sync)
+    send(monitor, :sync)
+    assert_receive {:probe_result, :timeout}
+    assert_receive {:sync_started, obsolete}
+    reference = Process.monitor(obsolete)
+    await_failures(monitor, 1)
+
+    for attempt <- 2..3 do
+      send(monitor, :sync)
+      assert_receive {:probe_result, :timeout}
+      await_failures(monitor, attempt)
+    end
+
+    assert_receive {:marked_unavailable, "mirror_neuron@peer"}
+    assert_receive {:DOWN, ^reference, :process, ^obsolete, _}
+
+    send(monitor, :sync)
+    assert_receive {:probe_result, :timeout}
+    await_failures(monitor, 4)
+    refute_received {:sync_started, _}
+
+    send(monitor, :sync)
+    assert_receive {:probe_result, :ok}
+    assert_receive {:marked_available, "mirror_neuron@peer"}
+    assert_receive {:sync_started, fresh}
+    assert fresh != obsolete
+    send(fresh, :release_sync)
+    await_sync_failures(monitor, 0)
+  end
+
   defp start_monitor(supervisor, probe, sync) do
     start_supervised!(
       {FederationMonitor,

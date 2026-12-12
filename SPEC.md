@@ -118,6 +118,10 @@ Each federation synchronization publishes the current owner hardware and admissi
 snapshot before synchronizing job inventory. This authenticated refresh uses the
 running node identity and existing peer credential; it does not depend on a
 host-side `node-identity.json` file being present inside the Core container.
+Three failed authenticated probes retire any blocked inventory synchronization.
+Offline peers receive health probes without inventory requests. A successful
+recovery probe starts a fresh synchronization immediately, preserving stale
+projections until the owner supplies current summaries.
 
 Child-round plan nodes accept an optional non-empty `label` of at most 1,024 UTF-8 bytes. Core persists it on the child instance and includes it in public topology events; omitted labels retain the template label or instance ID. Labels do not alter task identity, dependencies or execution.
 
@@ -1488,12 +1492,18 @@ WASI Preview 2 or WASI 0.3 command in its `wasm_component` bundle payload under 
 admission, cancellation and deadline handling. The component receives its
 mapped step inputs (or the child work packet), invocation identity and declared
 configuration inside a private `/job` directory. A relative `wasm_inputs`
-may name a staged submission input or a bundle payload. Core verifies the
+may name a staged submission file, directory, a prefix containing both, or a
+bundle payload. A single file is copied directly to `/job/inputs`; a prefix
+preserves each admitted file or directory's relative path. Core verifies the
 declared size and digest of each submission input before copying it into
 `/job/inputs`. Each invocation receives a fresh filesystem view. Standard
 output carries the executor result and a trap fails the attempt. The runtime
 limits each linear memory to 256 MiB. A step deadline can reach 900 seconds,
 or 86,400 seconds when the step has the human approval request capability.
+After a confirmed pause stop, an explicit resume may restart a Wasm invocation
+only when the worker declares `idempotent: true` and passes Core's retry-safety
+checks. Its committed outbox still replays without repeating the worker; an
+unconfirmed invocation without that declaration remains blocked.
 
 The node advertises the Wasmtime driver when Core can locate both executables.
 Native hardware snapshots supply host drivers, CPU and GPU telemetry. Refreshing

@@ -3,6 +3,16 @@ defmodule MirrorNeuron.Runner.Wasmtime do
   @behaviour MirrorNeuron.Runner
 
   @impl true
+  def control_profile(config) do
+    %{
+      restart_after_stop:
+        config["idempotent"] == true and
+          MirrorNeuron.Runtime.RecoverySafety.config_retry_safe?(config),
+      readiness: :invocation
+    }
+  end
+
+  @impl true
   defdelegate run(payload, config, opts), to: MirrorNeuron.Sandbox.Wasmtime
 
   @impl true
