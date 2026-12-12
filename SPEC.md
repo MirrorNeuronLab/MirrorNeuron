@@ -1538,3 +1538,16 @@ consumed by downstream Python workers.
 A Wasmtime command reports progress with agent beacons bound to its executor process. Core accounts for the full output stream against its byte budget and routes SDK data results separately from truncated diagnostic text. The workflow graph owns event and completion authority.
 
 A Wasmtime `microservice` skill import requires the selected component, its digest and an individual method grant. Core resolves `service` against the executing job’s `runtime.models` and supplies that recipe to the native SDK alongside the job and run identity. The SDK manages the Docker service on the admitted node.
+
+## Asynchronous WIT waits
+
+Every admitted native WIT skill registers a scoped pending operation with its
+executor SDK. The runner observes that operation while the guest is suspended
+in the import and restores ordinary guest-beacon supervision on completion.
+Execution deadlines and cancellation remain authoritative; no blueprint beacon
+exemption or larger timeout is required for a bounded native observation.
+
+Pending WIT approvals suspend on their durable interaction records. Decisions
+wake the continuation through the interaction registry, and control-fence checks
+retire it when the Run stops. The approval's original expiry and enclosing step
+deadline remain in force. A pending approval is not guest compute progress.

@@ -37,7 +37,8 @@ defmodule MirrorNeuron.Runner.WitServicesTest do
         {"workflow-context.query-knowledge", "mn_sdk_workflow_context"},
         {"membrane.ingest", "mn_sdk_membrane"},
         {"membrane.retrieve", "mn_sdk_membrane"},
-        {"membrane.assemble", "mn_sdk_membrane"}
+        {"membrane.assemble", "mn_sdk_membrane"},
+        {"macos-logs.observe", "macos_logs_skill"}
       ] do
     test "#{operation} observes model setup and resumes guest supervision after the call",
          %{root: root, record: record} do
@@ -58,7 +59,7 @@ defmodule MirrorNeuron.Runner.WitServicesTest do
 
       dep = %{
         "name" => component,
-        "source" => "payload",
+        "source" => if(component == "macos_logs_skill", do: "skill", else: "payload"),
         "type" => "wit",
         "version" => "1.0.0",
         "sha256" => WitArtifacts.digest("component")
@@ -118,15 +119,19 @@ defmodule MirrorNeuron.Runner.WitServicesTest do
 
               %{
                 "pending" => true,
-                "preparation" => %{
-                  "preparation_id" => "weights",
-                  "kind" => "model",
-                  "purpose" => "embedding",
-                  "phase" => "downloading",
-                  "timeout_ms" => 700,
-                  "timeout_policy" => "download_inactivity",
-                  "current_bytes" => count * 100
-                }
+                "preparation" =>
+                  if(operation == "macos-logs.observe",
+                    do: nil,
+                    else: %{
+                      "preparation_id" => "weights",
+                      "kind" => "model",
+                      "purpose" => "embedding",
+                      "phase" => "downloading",
+                      "timeout_ms" => 700,
+                      "timeout_policy" => "download_inactivity",
+                      "current_bytes" => count * 100
+                    }
+                  )
               }
           end
 
@@ -141,7 +146,7 @@ defmodule MirrorNeuron.Runner.WitServicesTest do
         "agent_beacon_required" => true,
         "beacon_interval_ms" => 100,
         "beacon_timeout_ms" => 600,
-        "timeout_seconds" => 1
+        "timeout_seconds" => if(operation == "macos-logs.observe", do: 3, else: 1)
       }
 
       parent = self()
@@ -157,11 +162,14 @@ defmodule MirrorNeuron.Runner.WitServicesTest do
       assert {:ok, %{"stdout" => ~s({"citations":["source"]})}} =
                MirrorNeuron.Sandbox.Wasmtime.run(%{}, config, opts)
 
-      assert_receive {"runtime_preparation_started",
-                      %{"purpose" => "embedding", "source" => "runtime"}}
+      if operation != "macos-logs.observe" do
+        assert_receive {"runtime_preparation_started",
+                        %{"purpose" => "embedding", "source" => "runtime"}}
 
-      assert_receive {"runtime_preparation_progress", %{"current_bytes" => _}}
-      assert_receive {"runtime_preparation_finished", _}
+        assert_receive {"runtime_preparation_progress", %{"current_bytes" => _}}
+        assert_receive {"runtime_preparation_finished", _}
+      end
+
       assert {_, 1, polls} = Agent.get(track, & &1)
       assert polls >= 3
       refute_received {:agent_beacon, %{"source" => "agent"}}
@@ -170,6 +178,115 @@ defmodule MirrorNeuron.Runner.WitServicesTest do
                MirrorNeuron.Sandbox.Wasmtime.run(%{"hang" => true}, config, opts)
     end
   end
+
+  test "pending human review suspends asynchronously and restores guest liveness", %{
+    root: root,
+    record: record
+  } do
+    # This is a runner fixture, not a bootstrapped coordinator. Keep background
+    # orphan recovery from starting the synthetic record during a long wait.
+    assert {:ok, _} = RedisStore.persist_job("execution", Map.put(record, "status", "validated"))
+    old = System.get_env("MN_WASMTIME_HOST_BIN")
+    on_exit(fn -> restore_system_env("MN_WASMTIME_HOST_BIN", old) end)
+    executable = Path.join(root, "approval-embedder")
+    File.write!(Path.join(root, "worker.wasm"), <<0, "asm", 13, 0, 1, 0>>)
+
+    File.write!(executable, """
+    #!/usr/bin/env python3
+    import json, socket, struct, sys, time
+    from pathlib import Path
+    payload = json.loads((Path(sys.argv[2]) / "mirror_neuron_input.json").read_text())
+    request = {"request_id":payload["request_id"],"prompt":"Review the fixture", "expires_at":int(time.time()*1000)+10000}
+    with socket.socket(socket.AF_UNIX) as peer:
+        peer.connect(sys.argv[3])
+        message=json.dumps({"service":"approvals","operation":"request","args":[json.dumps(request)]}).encode()
+        peer.sendall(struct.pack(">I",len(message))+message)
+        with peer.makefile("rb") as stream:
+            size,=struct.unpack(">I",stream.read(4))
+            response=json.loads(stream.read(size))
+            if "error" in response: sys.exit(response["error"])
+            print(response["ok"],flush=True)
+    if payload.get("hang"): time.sleep(10)
+    """)
+
+    File.chmod!(executable, 0o700)
+    System.put_env("MN_WASMTIME_HOST_BIN", executable)
+
+    config = %{
+      "wasm_component" => "worker.wasm",
+      "wasm_capabilities" => ["approvals.request"],
+      "beacon_enabled" => true,
+      "agent_beacon_required" => true,
+      "beacon_interval_ms" => 100,
+      "beacon_timeout_ms" => 600,
+      "timeout_seconds" => 5
+    }
+
+    opts = [job_id: "execution", agent_id: "review", run_id: "workflow", payloads_path: root]
+
+    for hang <- [false, true] do
+      id = "async-review-#{hang}"
+
+      task =
+        Task.async(fn ->
+          MirrorNeuron.Sandbox.Wasmtime.run(%{"request_id" => id, "hang" => hang}, config, opts)
+        end)
+
+      record = await_interaction(id, 50)
+      # The same guest-beacon limit would have killed a polling guest here.
+      Process.sleep(1_200)
+      assert Task.yield(task, 0) == nil
+
+      assert {:ok, _} =
+               Interactions.command(%{
+                 "op" => "respond",
+                 "id" => record["id"],
+                 "expected_revision" => 1,
+                 "command_id" => "approve-#{hang}",
+                 "answer" => %{"option_id" => "approve"}
+               })
+
+      if hang do
+        assert {:error, %{"error" => "agent beacon deadline exceeded"}} = Task.await(task, 5_000)
+      else
+        assert {:ok, %{"stdout" => output}} = Task.await(task, 5_000)
+        assert Jason.decode!(output)["state"] == "responded"
+      end
+    end
+  end
+
+  test "an asynchronous review retires when its Run stops", %{record: run} do
+    request =
+      Jason.encode!(%{
+        "request_id" => "cancel-wait",
+        "prompt" => "Review",
+        "expires_at" => System.system_time(:millisecond) + 10000
+      })
+
+    assert {:ok, record} = call("approvals.request", [request])
+    task = Task.async(fn -> call("approvals.await", ["cancel-wait"]) end)
+    assert Task.yield(task, 50) == nil
+    assert {:ok, _} = RedisStore.persist_job("execution", Map.put(run, "status", "cancelled"))
+    assert {:error, :approval_wait_unavailable} = Task.await(task, 3_000)
+
+    assert {:ok, %{"state" => "pending"}} =
+             Interactions.command(%{"op" => "get", "id" => record["id"]})
+  end
+
+  defp await_interaction(id, attempts) when attempts > 0 do
+    {:ok, snapshot} = Interactions.command(%{"op" => "snapshot"})
+
+    case Enum.find(snapshot["items"], &(get_in(&1, ["metadata", "request_id"]) == id)) do
+      nil ->
+        Process.sleep(20)
+        await_interaction(id, attempts - 1)
+
+      record ->
+        record
+    end
+  end
+
+  defp await_interaction(_, 0), do: flunk("approval was not published")
 
   test "the model RPC has time to prepare weights within the WASI step" do
     key = :native_sdk_grpc_job_response_client

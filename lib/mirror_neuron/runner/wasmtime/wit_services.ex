@@ -6,6 +6,7 @@ defmodule MirrorNeuron.Sandbox.WitServices do
   alias MirrorNeuron.Runner.HostLocal.Context
   alias MirrorNeuron.Sandbox.Wasmtime
   alias MirrorNeuron.Sandbox.WitModelWait
+  alias MirrorNeuron.Sandbox.WitApprovalWait
   alias MirrorNeuron.Sandbox.WitArtifacts, as: Artifacts
 
   def dispatch(config, opts, message) do
@@ -44,28 +45,34 @@ defmodule MirrorNeuron.Sandbox.WitServices do
     end
 
     fn key, args ->
-      if is_reference(wit_ref) and
-           (key in ["model.generate-json", "skill.workflow-context.query-knowledge"] or
-              String.starts_with?(key, "skill.membrane.") or
-              service_method?(key, config["wasm_service_skills"] || [])) do
-        sdk_node = if key == "model.generate-json", do: coordinator, else: native.executor
-        timeout = MirrorNeuron.Runner.HostLocal.Beacons.timeout_ms(config)
+      cond do
+        is_reference(wit_ref) and key in ["approvals.request", "approvals.status"] ->
+          case dispatch.(key, args, nil) do
+            {:ok, %{"state" => "pending", "metadata" => %{"request_id" => id}}} ->
+              timeout = MirrorNeuron.Runner.HostLocal.Beacons.timeout_ms(config)
 
-        WitModelWait.run(runner, wit_ref, sdk_node, timeout, fn id -> dispatch.(key, args, id) end)
-      else
-        dispatch.(key, args, nil)
+              WitModelWait.run_wait(runner, wit_ref, timeout, fn ->
+                dispatch.("approvals.await", [id], nil)
+              end)
+
+            reply ->
+              reply
+          end
+
+        is_reference(wit_ref) and
+            (key == "model.generate-json" or String.starts_with?(key, "skill.")) ->
+          sdk_node = if key == "model.generate-json", do: coordinator, else: native.executor
+          timeout = MirrorNeuron.Runner.HostLocal.Beacons.timeout_ms(config)
+
+          WitModelWait.run(runner, wit_ref, sdk_node, timeout, fn id ->
+            dispatch.(key, args, id)
+          end)
+
+        true ->
+          dispatch.(key, args, nil)
       end
     end
   end
-
-  defp service_method?("skill." <> operation, skills) when is_list(skills) do
-    case String.split(operation, ".") do
-      [interface, _method] -> (String.replace(interface, "-", "_") <> "_skill") in skills
-      _ -> false
-    end
-  end
-
-  defp service_method?(_, _), do: false
 
   def call(
         execution,
@@ -206,6 +213,12 @@ defmodule MirrorNeuron.Sandbox.WitServices do
          do: {:ok, record}
   end
 
+  # Internal continuation, never a guest capability. The pending interaction
+  # has already been created/read under this invocation's exact scope.
+  defp perform("approvals.await", [id], scope, _, _) when is_binary(id) do
+    WitApprovalWait.await(human_id(scope, id), scope)
+  end
+
   defp perform("mailbox.list", [filters], scope, _, _) do
     with {:ok, filters} when is_map(filters) <- Jason.decode(filters),
          do: mailbox(scope, "list_mailbox_messages", filters)
@@ -285,6 +298,7 @@ defmodule MirrorNeuron.Sandbox.WitServices do
   defp generate(_, _, _, _, _, _), do: {:error, :model_request_failed}
 
   defp dispatch_timeout(_, id) when is_binary(id), do: :infinity
+  defp dispatch_timeout("approvals.await", _), do: :infinity
   defp dispatch_timeout("skill." <> _, _), do: model_timeout_ms() + 5_000
   defp dispatch_timeout("model.generate-json", _), do: model_timeout_ms() + 5_000
   defp dispatch_timeout(_, _), do: 100_000

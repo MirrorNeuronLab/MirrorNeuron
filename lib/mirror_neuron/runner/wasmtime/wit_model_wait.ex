@@ -1,5 +1,5 @@
 defmodule MirrorNeuron.Sandbox.WitModelWait do
-  @moduledoc "Observe an admitted model-backed WIT call while its guest is blocked in the import."
+  @moduledoc "Observe suspended WIT calls and durable approval continuations without guest compute."
   alias MirrorNeuron.ModelServices.Commands
   alias MirrorNeuron.Runner.CommandBudget
   alias MirrorNeuron.Runner.HostLocal.Beacons
@@ -8,6 +8,10 @@ defmodule MirrorNeuron.Sandbox.WitModelWait do
 
   def bind(command, nil), do: command
   def bind(command, id), do: Map.put(command, "observation_id", id)
+
+  def run_wait(runner, ref, beacon_timeout, invoke) do
+    run(runner, ref, nil, beacon_timeout, fn _ -> invoke.() end)
+  end
 
   def run(runner, ref, sdk_node, beacon_timeout, invoke) do
     id = Base.encode16(:crypto.strong_rand_bytes(16), case: :lower)
@@ -44,15 +48,19 @@ defmodule MirrorNeuron.Sandbox.WitModelWait do
 
       nil ->
         result =
-          if sdk_node == node(),
-            do: Commands.job_response_command(status, {:at_most, interval}),
+          if is_nil(sdk_node),
+            do: {:ok, %{"pending" => true}},
             else:
-              :rpc.call(
-                sdk_node,
-                Commands,
-                :job_response_command,
-                [status, {:at_most, interval}],
-                interval + 1_000
+              if(sdk_node == node(),
+                do: Commands.job_response_command(status, {:at_most, interval}),
+                else:
+                  :rpc.call(
+                    sdk_node,
+                    Commands,
+                    :job_response_command,
+                    [status, {:at_most, interval}],
+                    interval + 1_000
+                  )
               )
 
         case result do
