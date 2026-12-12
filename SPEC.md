@@ -1515,8 +1515,8 @@ Core authorizes each WIT host operation for the current run and the step's
 explicit grants. The host may provide durable artifacts, model calls, human
 review and mailbox services. Core schedules children from validated plan data.
 Native WIT imports also require the worker to select a versioned, digest-pinned component. SDK interfaces bind to their `mn_sdk_<interface>` package name and payload source. A skill binds to its catalog name, with hyphens in the WIT interface written as underscores in the component name.
-Core polls the native SDK for the outstanding `model.generate-json` or
-`workflow-context.query-knowledge` call by its private observation ID. A matching
+Core polls the native SDK for the outstanding `model.generate-json`,
+`workflow-context.query-knowledge` or `membrane` call by its private observation ID. A matching
 pending response establishes liveness while the guest is blocked in that import.
 Core excludes SDK-reported preparation time from execution. For pinned GGUF
 weights the model owner measures growth across the model and projector. The
