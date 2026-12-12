@@ -33,6 +33,27 @@ defmodule MirrorNeuron.Runner.WitServicesTest do
 
   defp call(key, args), do: WitServices.call("execution", "workflow", key, args, %{})
 
+  test "model transport receives the enclosing worker compute budget" do
+    key = :native_sdk_grpc_job_response_client
+    original = Application.get_env(:mirror_neuron, key)
+    on_exit(fn -> restore_env(key, original) end)
+
+    Application.put_env(:mirror_neuron, key, fn _, rpc, _ ->
+      request = Jason.decode!(rpc.resource_json)
+      assert request["model_binding"]["MN_LLM_TIMEOUT_SECONDS"] == "600"
+      {:ok, %Mirrorneuron.Cluster.V1.SetResourceResponse{resource_json: ~s({"value":{}})}}
+    end)
+
+    dispatch =
+      WitServices.dispatch(
+        %{"timeout_seconds" => 600},
+        [job_id: "execution", run_id: "workflow"],
+        nil
+      )
+
+    assert {:ok, "{}"} = dispatch.("model.generate-json", ["Return JSON.", "{}", "{}"])
+  end
+
   for {operation, component} <- [
         {"workflow-context.query-knowledge", "mn_sdk_workflow_context"},
         {"membrane.ingest", "mn_sdk_membrane"},
@@ -225,7 +246,7 @@ defmodule MirrorNeuron.Runner.WitServicesTest do
     opts = [job_id: "execution", agent_id: "review", run_id: "workflow", payloads_path: root]
 
     for hang <- [false, true] do
-      id = "async-review-#{hang}"
+      id = "async-review-#{hang}-#{System.unique_integer([:positive])}"
 
       task =
         Task.async(fn ->

@@ -21,6 +21,15 @@ defmodule MirrorNeuron.Sandbox.WitServices do
         config["environment"] || %{},
         ~w(MN_LLM_MODEL MN_LLM_PROVIDER MN_LLM_BACKEND MN_LLM_CONTEXT_SIZE MN_BLUEPRINT_FAKE_LLM)
       )
+      |> Map.put(
+        "MN_LLM_TIMEOUT_SECONDS",
+        to_string(
+          min(
+            config["timeout_seconds"] || Wasmtime.max_compute_seconds(),
+            Wasmtime.max_compute_seconds()
+          )
+        )
+      )
 
     native = %{
       skills: config["wit_skills"] || [],

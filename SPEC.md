@@ -1546,8 +1546,13 @@ executor SDK. The runner observes that operation while the guest is suspended
 in the import and restores ordinary guest-beacon supervision on completion.
 Execution deadlines and cancellation remain authoritative; no blueprint beacon
 exemption or larger timeout is required for a bounded native observation.
+Structured model transports receive the enclosing worker's declared compute
+budget (capped by the existing Wasmtime compute limit), rather than imposing
+an unrelated 90-second HTTP deadline. The runner still owns the step deadline.
 
 Pending WIT approvals suspend on their durable interaction records. Decisions
 wake the continuation through the interaction registry, and control-fence checks
 retire it when the Run stops. The approval's original expiry and enclosing step
 deadline remain in force. A pending approval is not guest compute progress.
+The embedder's approval socket has no separate response deadline; closing the
+invocation on cancellation retires it with the other suspended imports.

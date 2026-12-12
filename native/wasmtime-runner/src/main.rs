@@ -45,10 +45,10 @@ impl Host {
             return (Err("Service request exceeds its byte limit".into()),);
         }
         let exchange = || -> anyhow::Result<Reply> {
-            // Core bounds model preparation and inference with the step deadline.
-            // Other run services retain their short response timeout.
-            let timeout =
-                (!matches!(service, "model" | "skill")).then_some(Duration::from_secs(100));
+            // Core supervises suspended imports, including durable approval
+            // continuations, with the enclosing step and control fences.
+            let timeout = (!matches!(service, "model" | "skill" | "approvals"))
+                .then_some(Duration::from_secs(100));
             self.broker.set_read_timeout(timeout)?;
             self.broker.write_all(&(data.len() as u32).to_be_bytes())?;
             self.broker.write_all(data.as_bytes())?;
@@ -123,6 +123,25 @@ mod tests {
         broker.join().unwrap();
     }
 
+    #[test]
+    fn approval_continuations_have_no_independent_socket_deadline() {
+        let (client, mut server) = UnixStream::pair().unwrap();
+        let broker = thread::spawn(move || {
+            read_request(&mut server);
+            let response = br#"{"ok":"approved"}"#;
+            server
+                .write_all(&(response.len() as u32).to_be_bytes())
+                .unwrap();
+            server.write_all(response).unwrap();
+        });
+        let mut host = host(client);
+        assert_eq!(
+            host.request("approvals", "request", json!(["review"])),
+            (Ok("approved".into()),)
+        );
+        assert_eq!(host.broker.read_timeout().unwrap(), None);
+        broker.join().unwrap();
+    }
     #[test]
     fn rejects_an_oversized_broker_reply_before_reading_a_body() {
         let (client, mut server) = UnixStream::pair().unwrap();
