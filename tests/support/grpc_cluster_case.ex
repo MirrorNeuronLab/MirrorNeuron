@@ -343,7 +343,19 @@ defmodule MirrorNeuron.GrpcClusterCase do
     path
   end
 
+  # Tests guarded by this pass without asserting when Redis is absent. Runs that
+  # provision Redis (mn_test) set MN_TEST_REQUIRE_REDIS=1 so they fail instead.
   def redis_available? do
+    available = redis_reachable?()
+
+    if not available and System.get_env("MN_TEST_REQUIRE_REDIS") == "1" do
+      ExUnit.Assertions.flunk("Redis is required (MN_TEST_REQUIRE_REDIS=1) but is not reachable")
+    end
+
+    available
+  end
+
+  defp redis_reachable? do
     case Process.whereis(MirrorNeuron.Redis.Connection) do
       nil ->
         false
