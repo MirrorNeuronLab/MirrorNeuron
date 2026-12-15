@@ -78,7 +78,8 @@ defmodule MirrorNeuron.Persistence.RedisStore.JobsTest do
     assert stored["status"] == "completed"
     assert stored["finalization_id"] == finalization_id
     assert stored["retry_checkpoint_discarded"] == true
-    assert {:ok, [_only_event]} = RedisStore.read_events(job_id)
+    assert {:ok, events} = RedisStore.read_events(job_id)
+    assert for(%{"type" => "job_completed"} <- events, do: 1) == [1]
     RedisStore.delete_job(job_id)
   end
 
@@ -131,7 +132,10 @@ defmodule MirrorNeuron.Persistence.RedisStore.JobsTest do
     assert {:ok, completed} = RedisStore.fetch_job(job_id)
     assert completed["status"] == "completed"
     assert completed["finalization_id"] not in [nil, failed["finalization_id"]]
-    assert {:ok, [_, _]} = RedisStore.read_events(job_id)
+    # Background recovery may also log about the briefly pending run.
+    assert {:ok, events} = RedisStore.read_events(job_id)
+    terminal = for %{"type" => type} <- events, type in ~w(job_failed job_completed), do: type
+    assert terminal == ["job_failed", "job_completed"]
     RedisStore.delete_job(job_id)
   end
 
