@@ -3,6 +3,10 @@ defmodule MirrorNeuron.Persistence.FencedJobStore do
 
   # Keep the fence, job projection and optional terminal event in one Redis
   # transaction. A lost command response may safely replay this exact identity.
+  # Once a run is finalized its status is absorbing (-4): a writer that read the
+  # record before finalization, such as an orphan sweep restart, cannot reopen
+  # it. Only a checkpoint retry, which names the finalization it reopens, may
+  # change the status. Metadata writes that keep the status are unaffected.
   @script ~S"""
   local guard = ARGV[3]
   local prior = redis.call('GET', KEYS[3])
@@ -22,6 +26,13 @@ defmodule MirrorNeuron.Persistence.FencedJobStore do
     if ARGV[6] ~= '' and type(prior.finalization_id) == 'string' then
       if prior.finalization_id == ARGV[7] then return 0 end
       return -3
+    end
+    if ARGV[6] == '' and type(prior.finalization_id) == 'string' then
+      local next_guard = cjson.decode(guard)
+      if next_guard.status ~= prior.status and
+         next_guard.reopen_finalization_id ~= prior.finalization_id then
+        return -4
+      end
     end
   end
   if ARGV[1] ~= '' then redis.call('SET', KEYS[1], ARGV[1]) end

@@ -36,6 +36,122 @@ defmodule MirrorNeuron.Persistence.RedisStore.JobsTest do
     RedisStore.delete_job(job_id)
   end
 
+  # specs/tla/JobLeaseFencing (mn-system-tests): a restart planned from a
+  # snapshot taken before finalization must not reopen the run or publish a
+  # second terminal event.
+  test "a finalized run's status is absorbing for writers that read it earlier" do
+    job_id = "finalized-#{System.unique_integer([:positive])}"
+    running = %{"job_id" => job_id, "status" => "running", "attempt" => 1, "lease_epoch" => 1}
+    assert {:ok, _} = RedisStore.persist_job(job_id, running)
+
+    assert {:ok, _} =
+             MirrorNeuron.Runtime.Finalization.commit(
+               job_id,
+               running,
+               Map.put(running, "status", "completed"),
+               %{type: :job_completed}
+             )
+
+    assert {:ok, %{"status" => "completed", "finalization_id" => finalization_id}} =
+             RedisStore.fetch_job(job_id)
+
+    # Orphan sweep restart: fresh read, new lease epoch, attempt marked started.
+    assert {:error, :run_already_finalized} =
+             RedisStore.persist_terminal_job(job_id, %{
+               "status" => "pending",
+               "attempt" => 2,
+               "lease_epoch" => 2
+             })
+
+    # A writer whose view predates finalization (no finalization_id).
+    assert {:error, :run_already_finalized} =
+             RedisStore.persist_job(job_id, %{running | "lease_epoch" => 2})
+
+    assert {:error, :run_already_finalized} =
+             RedisStore.persist_job_projection(job_id, %{running | "lease_epoch" => 2})
+
+    # Metadata that keeps the status still applies (e.g. reset_data).
+    assert {:ok, _} =
+             RedisStore.persist_terminal_job(job_id, %{"retry_checkpoint_discarded" => true})
+
+    assert {:ok, stored} = RedisStore.fetch_job(job_id)
+    assert stored["status"] == "completed"
+    assert stored["finalization_id"] == finalization_id
+    assert stored["retry_checkpoint_discarded"] == true
+    assert {:ok, [_only_event]} = RedisStore.read_events(job_id)
+    RedisStore.delete_job(job_id)
+  end
+
+  test "only a write naming the finalization it supersedes reopens a finished run" do
+    job_id = "reopen-#{System.unique_integer([:positive])}"
+    running = %{"job_id" => job_id, "status" => "running", "attempt" => 1, "lease_epoch" => 1}
+    assert {:ok, _} = RedisStore.persist_job(job_id, running)
+
+    assert {:ok, _} =
+             MirrorNeuron.Runtime.Finalization.commit(
+               job_id,
+               running,
+               Map.put(running, "status", "failed"),
+               %{type: :job_failed}
+             )
+
+    assert {:ok, failed} = RedisStore.fetch_job(job_id)
+    reopen = %{"status" => "pending", "attempt" => 2, "lease_epoch" => 2}
+
+    assert {:error, :run_already_finalized} = RedisStore.persist_terminal_job(job_id, reopen)
+
+    assert {:error, :run_already_finalized} =
+             RedisStore.persist_terminal_job(
+               job_id,
+               Map.merge(reopen, %{
+                 "reopen_finalization_id" => "some-other-finalization",
+                 "finalization_id" => nil
+               })
+             )
+
+    assert {:ok, %{"status" => "pending"}} =
+             RedisStore.persist_terminal_job(
+               job_id,
+               Map.merge(reopen, RedisStore.Guards.reopen_finalized_run(failed))
+             )
+
+    # The retried attempt runs and finalizes once, from a coordinator snapshot
+    # that carries no finalization fields.
+    attempt = %{running | "attempt" => 2, "lease_epoch" => 2}
+    assert {:ok, _} = RedisStore.persist_job(job_id, attempt)
+
+    assert {:ok, _} =
+             MirrorNeuron.Runtime.Finalization.commit(
+               job_id,
+               attempt,
+               Map.put(attempt, "status", "completed"),
+               %{type: :job_completed}
+             )
+
+    assert {:ok, completed} = RedisStore.fetch_job(job_id)
+    assert completed["status"] == "completed"
+    assert completed["finalization_id"] not in [nil, failed["finalization_id"]]
+    assert {:ok, [_, _]} = RedisStore.read_events(job_id)
+    RedisStore.delete_job(job_id)
+  end
+
+  test "a clean restart planned before the run finished is skipped" do
+    job_id = "restart-finished-#{System.unique_integer([:positive])}"
+
+    assert {:ok, _} =
+             RedisStore.persist_job(job_id, %{
+               "job_id" => job_id,
+               "status" => "completed",
+               "attempt" => 1,
+               "lease_epoch" => 1
+             })
+
+    assert {:finalized, "completed"} =
+             MirrorNeuron.Runtime.AttemptController.prepare(job_id, nil, [], %{"epoch" => 2})
+
+    RedisStore.delete_job(job_id)
+  end
+
   test "stable job definitions never collide with run records" do
     stable_job_id = "job-stable-#{System.unique_integer([:positive])}"
     run_id = "run-#{System.unique_integer([:positive])}"

@@ -15,6 +15,17 @@ defmodule MirrorNeuron.Persistence.RedisStore.Guards do
   def validate_job_attempt_epoch(_job_id, epoch),
     do: {:error, {:invalid_attempt_epoch, epoch}}
 
+  @doc """
+  Updates that reopen a finalized run for a checkpoint retry.
+
+  The fenced store refuses a status-changing write to a finalized run unless
+  it names the finalization it supersedes. The stored finalization is cleared,
+  so the new attempt can record its own.
+  """
+  def reopen_finalized_run(job) when is_map(job) do
+    %{"reopen_finalization_id" => job["finalization_id"], "finalization_id" => nil}
+  end
+
   def job_guard(job_id, job, mode \\ :durable) do
     guard = %{
       "job_id" => Values.field(job, "job_id") || job_id,
@@ -24,6 +35,7 @@ defmodule MirrorNeuron.Persistence.RedisStore.Guards do
       "cancellation_fence_epoch" =>
         Values.parse_integer(Values.field(job, "cancellation_fence_epoch")),
       "finalization_id" => Values.field(job, "finalization_id"),
+      "reopen_finalization_id" => Values.field(job, "reopen_finalization_id"),
       "updated_at" => Values.field(job, "updated_at")
     }
 

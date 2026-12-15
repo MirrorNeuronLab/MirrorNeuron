@@ -212,12 +212,19 @@ defmodule MirrorNeuron.Runtime.NodeAdmission do
               })
 
             with {:ok, saved} <-
-                   store().persist_terminal_job(job["job_id"], %{
-                     "status" => "queued",
-                     "queued_retry" => request,
-                     "retry_receipts" => receipts,
-                     "admission" => Map.put(receipt, "authority_epoch", authority_epoch())
-                   }),
+                   store().persist_terminal_job(
+                     job["job_id"],
+                     Map.merge(
+                       %{
+                         "status" => "queued",
+                         "queued_retry" => request,
+                         "retry_receipts" => receipts,
+                         "admission" => Map.put(receipt, "authority_epoch", authority_epoch())
+                       },
+                       # Queuing reopens the failed run (fenced store).
+                       MirrorNeuron.Persistence.RedisStore.Guards.reopen_finalized_run(job)
+                     )
+                   ),
                  {:ok, _} <- QueueReconciliation.sync_schedule(saved["job_id"]) do
               wake()
               {:queued, queued}

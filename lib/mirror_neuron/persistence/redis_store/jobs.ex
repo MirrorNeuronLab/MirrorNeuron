@@ -59,7 +59,13 @@ defmodule MirrorNeuron.Persistence.RedisStore.Jobs do
   def persist_terminal_transition(job_id, job_map, event) do
     event_id = Map.get(event, :event_id) || Map.fetch!(event, "event_id")
     job_map = job_map |> Map.delete("pending_finalization") |> Map.delete(:pending_finalization)
-    job_map = job_map |> Map.put(:finalization_id, event_id) |> Map.put(:terminal_event, event)
+    # A string key read back from Redis would shadow this one in Values.field.
+    job_map =
+      job_map
+      |> Map.delete("finalization_id")
+      |> Map.put(:finalization_id, event_id)
+      |> Map.put(:terminal_event, event)
+
     persist_job(job_id, job_map)
   end
 
@@ -105,6 +111,9 @@ defmodule MirrorNeuron.Persistence.RedisStore.Jobs do
 
       {:ok, -3} ->
         {:error, :conflicting_finalization}
+
+      {:ok, -4} ->
+        {:error, :run_already_finalized}
 
       {:ok, result} ->
         {:ok, ["OK", "OK", "OK", result]}

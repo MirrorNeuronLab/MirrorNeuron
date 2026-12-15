@@ -86,6 +86,19 @@ defmodule MirrorNeuron.Runtime.JobRunner.Startup do
             Failures.fail_runner_start(job_id, manifest, opts, lease, reason, clear_lease?: true)
         end
 
+      {:finalized, status} ->
+        Leases.release_job_lease(job_id, node_name, lease)
+
+        EventBus.publish(job_id, %{
+          type: :job_restart_skipped,
+          mode: "clean_restart",
+          reason: "run already #{status}",
+          lease_epoch: lease["epoch"],
+          timestamp: Runtime.timestamp()
+        })
+
+        stop_normally(job_id, manifest, opts, node_name)
+
       {:paused, reason} ->
         Leases.release_job_lease(job_id, node_name, lease)
 

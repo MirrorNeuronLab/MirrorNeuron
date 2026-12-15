@@ -24,38 +24,54 @@ defmodule MirrorNeuron.Runtime.AttemptController do
     end
   end
 
-  defp prepare_clean_attempt(job_id, manifest, opts, lease) do
-    with {:ok, existing} <- RedisStore.fetch_job(job_id) do
-      initial? = Map.get(existing, "attempt", 0) == 0 and existing["status"] == "pending"
+  @terminal_statuses ["completed", "failed", "cancelled"]
 
-      decision =
-        if initial? do
-          {:auto, "initial job attempt"}
-        else
-          RecoverySafety.decision(existing, manifest, [], opts)
+  defp prepare_clean_attempt(job_id, manifest, opts, lease) do
+    case RedisStore.fetch_job(job_id) do
+      # A restart planned from an older snapshot (e.g. an orphan sweep that
+      # listed the run before it finished) must not reopen a finished run.
+      # The fenced store enforces this too; refusing here avoids a failed start.
+      {:ok, %{"status" => status}} when status in @terminal_statuses ->
+        {:finalized, status}
+
+      {:ok, existing} ->
+        begin_clean_attempt(existing, manifest, opts, lease)
+
+      error ->
+        error
+    end
+  end
+
+  defp begin_clean_attempt(existing, manifest, opts, lease) do
+    initial? = Map.get(existing, "attempt", 0) == 0 and existing["status"] == "pending"
+
+    decision =
+      if initial? do
+        {:auto, "initial job attempt"}
+      else
+        RecoverySafety.decision(existing, manifest, [], opts)
+      end
+
+    case decision do
+      {:auto, decision_reason} ->
+        case restart_budget(existing, manifest, opts, initial?) do
+          {:ok, budget} ->
+            begin_attempt(
+              existing,
+              manifest,
+              opts,
+              lease,
+              initial?,
+              decision_reason,
+              budget
+            )
+
+          {:exhausted, details} ->
+            fail_exhausted_attempt(existing, manifest, opts, lease, details)
         end
 
-      case decision do
-        {:auto, decision_reason} ->
-          case restart_budget(existing, manifest, opts, initial?) do
-            {:ok, budget} ->
-              begin_attempt(
-                existing,
-                manifest,
-                opts,
-                lease,
-                initial?,
-                decision_reason,
-                budget
-              )
-
-            {:exhausted, details} ->
-              fail_exhausted_attempt(existing, manifest, opts, lease, details)
-          end
-
-        {:manual, reason} ->
-          pause_for_approval(existing, lease, reason)
-      end
+      {:manual, reason} ->
+        pause_for_approval(existing, lease, reason)
     end
   end
 

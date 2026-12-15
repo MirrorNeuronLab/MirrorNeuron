@@ -193,7 +193,7 @@ defmodule MirrorNeuron.Runtime.RunRetry.Submission do
           "receipt" => accepted
         })
 
-      RedisStore.persist_terminal_job(job_id, %{
+      updates = %{
         "status" => "pending",
         "attempt" => attempt,
         "attempt_id" => "#{prior["run_id"] || job_id}:#{attempt}",
@@ -217,7 +217,14 @@ defmodule MirrorNeuron.Runtime.RunRetry.Submission do
         "lease" => lease,
         "lease_epoch" => lease["epoch"],
         "lease_owner" => lease["owner_id"]
-      })
+      }
+
+      # The fenced store refuses to reopen a finalized run unless the write
+      # names the finalization it supersedes.
+      RedisStore.persist_terminal_job(
+        job_id,
+        Map.merge(updates, RedisStore.Guards.reopen_finalized_run(current))
+      )
     else
       _ -> {:error, {:run_retry_blocked, "The failed run changed before retry."}}
     end
