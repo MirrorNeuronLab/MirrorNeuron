@@ -25,9 +25,28 @@ interface mailbox {
     acknowledge: func(message-id: string) -> result<string, string>;
 }
 
+/// Public Agent Skills (SKILL.md bundles pinned from GitHub) this step selects. Results are
+/// JSON. `run` takes an argument vector that must start with a command prefix from the
+/// skill's `allowed-tools`; it is never interpreted by a shell. The run result is
+/// {"exit_code", "stdout", "stderr", "truncated"}; options are {"timeout_seconds", "stdin"}.
+interface agent-skills {
+    %list: func() -> result<string, string>;
+    read: func(skill: string, path: string) -> result<string, string>;
+    run: func(skill: string, argv: list<string>, options-json: string) -> result<string, string>;
+}
+
+/// Functions a pip or npm dependency exports to this step (`exports` in dependencies.json,
+/// selected by `package_exports`). `args-json` is {"args": [...], "kwargs": {...}}; JavaScript
+/// takes positional args only. The result is the function's JSON return value.
+interface packages {
+    call: func(dependency: string, function: string, args-json: string) -> result<string, string>;
+}
+
 world worker {
     import artifacts;
     import model;
     import approvals;
     import mailbox;
+    import agent-skills;
+    import packages;
 }

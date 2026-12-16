@@ -127,7 +127,8 @@ defmodule MirrorNeuron.Runtime.WorkflowLedger.State do
             "patch_order",
             "dynamic_patch_instances",
             "dynamic_history",
-            "child_workflows"
+            "child_workflows",
+            "auto_fix"
           ])
         )
         |> Map.put("steps", steps)

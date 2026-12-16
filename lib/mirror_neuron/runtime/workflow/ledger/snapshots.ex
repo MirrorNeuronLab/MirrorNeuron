@@ -24,9 +24,19 @@ defmodule MirrorNeuron.Runtime.WorkflowLedger.Snapshots do
     |> Map.drop(["messages"])
     |> Map.put("steps", compact_steps)
     |> ChildWorkflow.public_snapshot()
+    |> public_auto_fix()
   end
 
   def compact_snapshot(state), do: state
+
+  defp public_auto_fix(%{"auto_fix" => _} = state) do
+    case MirrorNeuron.Runtime.WorkflowRepair.public_summary(state) do
+      nil -> Map.delete(state, "auto_fix")
+      summary -> Map.put(state, "auto_fix", summary)
+    end
+  end
+
+  defp public_auto_fix(state), do: state
 
   def persistable_snapshot(%{"steps" => steps} = state, manifest) when is_map(steps) do
     persisted_steps =

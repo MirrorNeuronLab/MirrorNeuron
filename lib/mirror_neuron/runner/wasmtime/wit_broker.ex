@@ -1,7 +1,7 @@
 defmodule MirrorNeuron.Sandbox.WitBroker do
   @moduledoc "Private framed channel between the native Wasmtime linker and the current invocation."
   @budget 16 * 1024 * 1024
-  @grants ~w(artifacts.import-block artifacts.read artifacts.verify artifacts.commit artifacts.commit-json artifacts.static-report artifacts.publish approvals.request approvals.status model.generate-json mailbox.send mailbox.list mailbox.attachment mailbox.acknowledge)
+  @grants ~w(artifacts.import-block artifacts.read artifacts.verify artifacts.commit artifacts.commit-json artifacts.static-report artifacts.publish approvals.request approvals.status model.generate-json mailbox.send mailbox.list mailbox.attachment mailbox.acknowledge agent-skills.list agent-skills.read agent-skills.run packages.call)
   @skill_grant ~r/\Askill\.[a-z]+(?:-[a-z]+)*\.[a-z]+(?:-[a-z]+)*\z/
 
   def validate(grants) when is_list(grants) do

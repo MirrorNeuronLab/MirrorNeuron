@@ -101,13 +101,14 @@ defmodule MirrorNeuron.Grpc.JobProjection do
          true <- summary["status"] in ["running", "paused"] do
       safe_steps =
         Map.new(steps, fn {id, step} ->
-          {id, Map.drop(step, ~w(output_ref terminal_reason))}
+          {id, Map.drop(step, ~w(output_ref terminal_reason instance_input last_message))}
         end)
 
       projection =
         state
-        |> Map.take(~w(enabled status graph_revision updated_at step_order))
+        |> Map.take(~w(enabled status graph_revision updated_at step_order edges))
         |> Map.put("steps", safe_steps)
+        |> put_auto_fix(state)
 
       run
       |> Map.put("status", summary["status"])
@@ -118,6 +119,13 @@ defmodule MirrorNeuron.Grpc.JobProjection do
   end
 
   defp put_live_workflow(run, _id), do: run
+
+  defp put_auto_fix(projection, state) do
+    case MirrorNeuron.Runtime.WorkflowRepair.public_summary(state) do
+      nil -> projection
+      summary -> Map.put(projection, "auto_fix", summary)
+    end
+  end
 
   defp projection_revision(record),
     do:

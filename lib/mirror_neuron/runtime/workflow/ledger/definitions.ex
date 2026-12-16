@@ -45,7 +45,10 @@ defmodule MirrorNeuron.Runtime.WorkflowLedger.Definitions do
       |> Map.values()
       |> Enum.flat_map(&normalize_template_specs(&1["templates"]))
 
-    (normalize_template_specs(Map.get(dynamic, "templates", %{})) ++ child_templates)
+    auto_fix_templates = MirrorNeuron.Runtime.WorkflowRepair.template_specs(flow)
+
+    (normalize_template_specs(Map.get(dynamic, "templates", %{})) ++
+       child_templates ++ auto_fix_templates)
     |> Enum.map(
       &step_definition(
         &1,

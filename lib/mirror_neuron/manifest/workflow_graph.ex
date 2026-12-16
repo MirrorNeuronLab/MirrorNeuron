@@ -87,6 +87,12 @@ defmodule MirrorNeuron.Manifest.WorkflowGraph do
           Enum.map(manifest.nodes, & &1.node_id)
         )
 
+      auto_fix_errors =
+        MirrorNeuron.Runtime.WorkflowRepair.validation_errors(
+          flow,
+          Enum.map(manifest.nodes, & &1.node_id)
+        )
+
       errors
       |> Values.add_errors(
         Enum.map(Enum.uniq(duplicate_ids), &"duplicate workflow step id #{&1}")
@@ -95,6 +101,7 @@ defmodule MirrorNeuron.Manifest.WorkflowGraph do
       |> Values.add_errors(graph_errors)
       |> Values.add_errors(cycle_errors)
       |> Values.add_errors(dynamic_errors)
+      |> Values.add_errors(auto_fix_errors)
     else
       errors
     end

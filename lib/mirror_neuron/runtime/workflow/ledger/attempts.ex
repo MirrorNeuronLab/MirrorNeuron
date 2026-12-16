@@ -12,6 +12,7 @@ defmodule MirrorNeuron.Runtime.WorkflowLedger.Attempts do
   alias MirrorNeuron.Runtime.WorkflowLedger.Values
   alias MirrorNeuron.Runtime.WorkflowMessage
   alias MirrorNeuron.Runtime.WorkflowPreparation
+  alias MirrorNeuron.Runtime.WorkflowRepair
 
   @default_retry_backoff_ms 1_000
 
@@ -175,31 +176,50 @@ defmodule MirrorNeuron.Runtime.WorkflowLedger.Attempts do
         {state, [failure_event | events], []}
 
       true ->
-        step =
-          step
-          |> Map.merge(%{
-            "status" => "failed",
-            "current_attempt" => nil,
-            "deadline_at" => nil,
-            "heartbeat_deadline_at" => nil,
-            "retry_at" => nil,
-            "ended_at" => now,
-            "last_event_at" => now,
-            "terminal_reason" => reason,
-            "terminal_error" => error
-          })
+        case WorkflowRepair.request(state, step, reason, error, now) do
+          {:repairing, state, events} ->
+            {state, events, []}
 
-        state = State.put_step(state, step) |> State.put_updated_at(now)
+          {:advisor_failed, state, events, actions} ->
+            {state, events, actions}
 
-        event =
-          Events.workflow_event(:workflow_step_failed, step, %{
-            "reason" => reason,
-            "error" => error,
-            "status" => "failed"
-          })
+          {:exhausted, events} ->
+            {state, failure_events, actions} =
+              fail_terminally(state, step, reason, error, failure, now)
 
-        {state, [event], [{:fail_job, step["id"], failure}]}
+            {state, events ++ failure_events, actions}
+
+          :not_eligible ->
+            fail_terminally(state, step, reason, error, failure, now)
+        end
     end
+  end
+
+  defp fail_terminally(state, step, reason, error, failure, now) do
+    step =
+      step
+      |> Map.merge(%{
+        "status" => "failed",
+        "current_attempt" => nil,
+        "deadline_at" => nil,
+        "heartbeat_deadline_at" => nil,
+        "retry_at" => nil,
+        "ended_at" => now,
+        "last_event_at" => now,
+        "terminal_reason" => reason,
+        "terminal_error" => error
+      })
+
+    state = State.put_step(state, step) |> State.put_updated_at(now)
+
+    event =
+      Events.workflow_event(:workflow_step_failed, step, %{
+        "reason" => reason,
+        "error" => error,
+        "status" => "failed"
+      })
+
+    {state, [event], [{:fail_job, step["id"], failure}]}
   end
 
   def retry_message(state, step, now) do

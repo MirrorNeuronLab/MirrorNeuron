@@ -21,6 +21,7 @@ defmodule MirrorNeuron.Runtime.WorkflowLedger do
   alias MirrorNeuron.Runtime.WorkflowLedger.State
   alias MirrorNeuron.Runtime.WorkflowLedger.Values
   alias MirrorNeuron.Runtime.WorkflowPreparation
+  alias MirrorNeuron.Runtime.WorkflowRepair
 
   @schema_version 3
 
@@ -80,6 +81,10 @@ defmodule MirrorNeuron.Runtime.WorkflowLedger do
           Map.new(templates, &{&1["id"], Definitions.initial_step(&1)})
         )
         |> ChildWorkflow.initialize(
+          flow,
+          Map.new(templates, &{&1["id"], Definitions.initial_step(&1)})
+        )
+        |> WorkflowRepair.initialize(
           flow,
           Map.new(templates, &{&1["id"], Definitions.initial_step(&1)})
         )
@@ -221,6 +226,8 @@ defmodule MirrorNeuron.Runtime.WorkflowLedger do
           {next_state, retirement_events} =
             DynamicWorkflow.retire_completed_service_patches(next_state, now)
 
+          {next_state, repair_events, repair_actions} = WorkflowRepair.settle(next_state, now)
+
           child_failures =
             for event <- events,
                 event.type == :workflow_child_failed,
@@ -228,8 +235,8 @@ defmodule MirrorNeuron.Runtime.WorkflowLedger do
 
           Reconciliation.activate_ready_steps(
             next_state,
-            events ++ retirement_events,
-            actions ++ child_failures,
+            events ++ retirement_events ++ repair_events,
+            actions ++ child_failures ++ repair_actions,
             now
           )
       end
@@ -303,6 +310,13 @@ defmodule MirrorNeuron.Runtime.WorkflowLedger do
           Controllers.apply_dynamic_graph_patch(state, step, payload, now)
         end
 
+      "workflow_auto_fix_decision" ->
+        if Fencing.stale_attempt_output?(step, payload) do
+          Fencing.ignore_stale_step_output(state, step, payload, now) |> Values.without_actions()
+        else
+          WorkflowRepair.apply_decision(state, step, payload, now)
+        end
+
       "workflow_controller_checkpoint" ->
         if Fencing.stale_attempt_output?(step, payload) do
           Fencing.ignore_stale_step_output(state, step, payload, now) |> Values.without_actions()
@@ -345,7 +359,14 @@ defmodule MirrorNeuron.Runtime.WorkflowLedger do
           if is_map(reason), do: Events.step_error(reason, step, agent_id: agent_id), else: reason
 
         {next_state, events, actions} = Attempts.fail_current_attempt(state, step, reason, now)
-        Reconciliation.activate_ready_steps(next_state, events, actions, now)
+        {next_state, repair_events, repair_actions} = WorkflowRepair.settle(next_state, now)
+
+        Reconciliation.activate_ready_steps(
+          next_state,
+          events ++ repair_events,
+          actions ++ repair_actions,
+          now
+        )
       end
     else
       _ -> {state, [], []}

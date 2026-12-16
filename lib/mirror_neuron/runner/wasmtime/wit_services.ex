@@ -33,6 +33,9 @@ defmodule MirrorNeuron.Sandbox.WitServices do
 
     native = %{
       skills: config["wit_skills"] || [],
+      agent_skills: config["agent_skills"] || [],
+      package_exports: config["package_exports"] || %{},
+      timeout_seconds: config["timeout_seconds"],
       executor: node(),
       access: get_in(config, ["environment", "MN_JOB_DATA_ACCESS"])
     }
@@ -69,7 +72,8 @@ defmodule MirrorNeuron.Sandbox.WitServices do
           end
 
         is_reference(wit_ref) and
-            (key == "model.generate-json" or String.starts_with?(key, "skill.")) ->
+            (key == "model.generate-json" or String.starts_with?(key, "skill.") or
+               key in ["agent-skills.run", "packages.call"]) ->
           sdk_node = if key == "model.generate-json", do: coordinator, else: native.executor
           timeout = MirrorNeuron.Runner.HostLocal.Beacons.timeout_ms(config)
 
@@ -115,6 +119,12 @@ defmodule MirrorNeuron.Sandbox.WitServices do
           else
             _ -> {:error, :invalid_block_handoff}
           end
+
+        {"packages.call", arguments} ->
+          MirrorNeuron.Sandbox.WitPackages.call(record, scope, arguments, native)
+
+        {"agent-skills." <> operation, arguments} ->
+          MirrorNeuron.Sandbox.WitAgentSkills.call(record, scope, operation, arguments, native)
 
         {"skill." <> operation, [input]}
         when is_binary(input) and byte_size(input) <= 2_000_000 ->
@@ -309,6 +319,8 @@ defmodule MirrorNeuron.Sandbox.WitServices do
   defp dispatch_timeout(_, id) when is_binary(id), do: :infinity
   defp dispatch_timeout("approvals.await", _), do: :infinity
   defp dispatch_timeout("skill." <> _, _), do: model_timeout_ms() + 5_000
+  defp dispatch_timeout("agent-skills." <> _, _), do: model_timeout_ms() + 5_000
+  defp dispatch_timeout("packages." <> _, _), do: model_timeout_ms() + 5_000
   defp dispatch_timeout("model.generate-json", _), do: model_timeout_ms() + 5_000
   defp dispatch_timeout(_, _), do: 100_000
 

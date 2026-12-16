@@ -47,8 +47,11 @@ impl Host {
         let exchange = || -> anyhow::Result<Reply> {
             // Core supervises suspended imports, including durable approval
             // continuations, with the enclosing step and control fences.
-            let timeout = (!matches!(service, "model" | "skill" | "approvals"))
-                .then_some(Duration::from_secs(100));
+            let timeout = (!matches!(
+                service,
+                "model" | "skill" | "approvals" | "agent-skills" | "packages"
+            ))
+            .then_some(Duration::from_secs(100));
             self.broker.set_read_timeout(timeout)?;
             self.broker.write_all(&(data.len() as u32).to_be_bytes())?;
             self.broker.write_all(data.as_bytes())?;
@@ -227,6 +230,33 @@ fn link_services(linker: &mut Linker<Host>) -> wasmtime::Result<()> {
                     .request("model", "generate-json", json!([system, input, schema])))
             },
         )?;
+    linker
+        .instance("mirror-neuron:run/packages@1.0.0")?
+        .func_wrap(
+            "call",
+            |mut s: StoreContextMut<Host>, (package, function, args): (String, String, String)| {
+                Ok(s.data_mut()
+                    .request("packages", "call", json!([package, function, args])))
+            },
+        )?;
+    let mut agent = linker.instance("mirror-neuron:run/agent-skills@1.0.0")?;
+    agent.func_wrap("list", |mut s: StoreContextMut<Host>, (): ()| {
+        Ok(s.data_mut().request("agent-skills", "list", json!([])))
+    })?;
+    agent.func_wrap(
+        "read",
+        |mut s: StoreContextMut<Host>, (skill, path): (String, String)| {
+            Ok(s.data_mut()
+                .request("agent-skills", "read", json!([skill, path])))
+        },
+    )?;
+    agent.func_wrap(
+        "run",
+        |mut s: StoreContextMut<Host>, (skill, argv, options): (String, Vec<String>, String)| {
+            Ok(s.data_mut()
+                .request("agent-skills", "run", json!([skill, argv, options])))
+        },
+    )?;
     for (name, ops) in [
         ("approvals", &["request", "status"][..]),
         ("mailbox", &["list", "send", "acknowledge"][..]),

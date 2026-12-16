@@ -329,7 +329,7 @@ defmodule MirrorNeuron.Runtime.JobCoordinator.Workflow do
     Enum.each(events, &MirrorNeuron.Runtime.Signals.workflow(state.job_id, &1))
 
     if Enum.any?(events, fn event ->
-         to_string(event[:type] || event["type"]) in ~w(workflow_step_completed workflow_step_partial workflow_step_attempt_started workflow_message_queued workflow_step_triggered workflow_child_started workflow_child_plan_committed workflow_child_round_completed workflow_graph_patch_applied workflow_controller_checkpointed)
+         to_string(event[:type] || event["type"]) in ~w(workflow_step_completed workflow_step_partial workflow_step_attempt_started workflow_message_queued workflow_step_triggered workflow_child_started workflow_child_plan_committed workflow_child_round_completed workflow_graph_patch_applied workflow_controller_checkpointed workflow_auto_fix_requested workflow_auto_fix_applied)
        end),
        do: Snapshots.persist_retry_checkpoint(state)
 
