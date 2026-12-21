@@ -25,7 +25,9 @@ LABEL org.opencontainers.image.title="MirrorNeuron Core" \
       org.opencontainers.image.revision="${CORE_REVISION}"
 
 # Install system dependencies
-RUN apt-get update && apt-get install -y \
+ARG DEBIAN_MIRROR=http://deb.debian.org
+RUN sed -i "s|http://deb.debian.org|${DEBIAN_MIRROR}|g" /etc/apt/sources.list.d/debian.sources \
+    && apt-get update --error-on=any && apt-get install -y \
     ca-certificates \
     git \
     make \

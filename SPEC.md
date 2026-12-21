@@ -746,6 +746,9 @@ Python stages are pinned by Debian release and multi-architecture digest;
 the Python stage supplies CPython independently of Debian's system Python.
 The source build names the registry for every base image, independent of
 Podman's short-name search configuration.
+The Core Dockerfile accepts `DEBIAN_MIRROR` for its system package repositories.
+The mirror must serve `/debian` and `/debian-security`; APT verifies the signed
+repository indexes and the build fails if any index cannot be downloaded.
 HostLocal selects Python 3.12 when preparing dependency environments, and
 recognizes `python`, `python3`, and `python3.12` commands and console scripts.
 HostLocal commands receive a loopback `MN_GRPC_TARGET` derived from Core's
