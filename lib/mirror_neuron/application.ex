@@ -98,6 +98,7 @@ defmodule MirrorNeuron.Application do
       MirrorNeuron.Runtime.Idempotency,
       MirrorNeuron.Redis,
       MirrorNeuron.Persistence.ProtectedRedis,
+      MirrorNeuron.Persistence.RedisStore.Projections,
       MirrorNeuron.Persistence.Retention,
       MirrorNeuron.Runtime.InteractionDeadlines,
       MirrorNeuron.NativeSdkClient,

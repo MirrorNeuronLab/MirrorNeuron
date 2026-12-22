@@ -14,7 +14,7 @@ defmodule MirrorNeuron.Scheduler.Placement.Usage do
   def active_jobs do
     # Monitoring summaries deliberately omit placements and allocations.
     # Admission must read the durable reservations before allocating resources.
-    case RedisStore.list_jobs() do
+    case RedisStore.list_active_jobs() do
       {:ok, jobs} -> jobs
       {:error, _reason} -> []
     end

@@ -72,7 +72,7 @@ defmodule MirrorNeuron.Runtime.ReliabilityObserver do
   end
 
   defp maybe_publish_job_changes(snapshot, state) do
-    case list_job_summaries(state.redis_store) do
+    case state.redis_store.list_active_job_summaries() do
       {:ok, jobs} ->
         active_jobs = Enum.filter(jobs, &active_job?/1)
         active_job_ids = Enum.map(active_jobs, & &1["job_id"])
@@ -84,14 +84,6 @@ defmodule MirrorNeuron.Runtime.ReliabilityObserver do
 
       {:error, _reason} ->
         state
-    end
-  end
-
-  defp list_job_summaries(store) do
-    if function_exported?(store, :list_job_summaries, 0) do
-      store.list_job_summaries()
-    else
-      store.list_jobs()
     end
   end
 

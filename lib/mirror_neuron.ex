@@ -51,7 +51,9 @@ defmodule MirrorNeuron do
 
   def get_job(job_id), do: MirrorNeuron.Runtime.StableJob.get(job_id)
   def list_stable_jobs(opts \\ []), do: MirrorNeuron.Runtime.StableJob.list(opts)
-  def list_stable_jobs_page(opts \\ []), do: MirrorNeuron.Runtime.StableJob.list_page(opts)
+
+  def list_stable_jobs_page(name, function, opts \\ []),
+    do: MirrorNeuron.Runtime.StableJob.list_page(name, function, opts)
 
   def update_job(job_id, attrs, opts \\ []),
     do: MirrorNeuron.Runtime.StableJob.update(job_id, attrs, opts)
@@ -72,8 +74,8 @@ defmodule MirrorNeuron do
 
   def list_runs(job_id), do: MirrorNeuron.Runtime.StableJob.list_runs(job_id)
 
-  def list_runs_page(job_id, opts \\ []),
-    do: MirrorNeuron.Runtime.StableJob.list_runs_page(job_id, opts)
+  def list_runs_page(job_id, name, function, opts \\ []),
+    do: MirrorNeuron.Runtime.StableJob.list_runs_page(job_id, name, function, opts)
 
   def query_job_response(job_id, attrs),
     do: MirrorNeuron.Runtime.JobResponse.query(job_id, attrs)

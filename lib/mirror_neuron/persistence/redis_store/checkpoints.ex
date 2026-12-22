@@ -5,6 +5,7 @@ defmodule MirrorNeuron.Persistence.RedisStore.Checkpoints do
   alias MirrorNeuron.Persistence.RedisStore.Connection
   alias MirrorNeuron.Persistence.RedisStore.Jobs
   alias MirrorNeuron.Persistence.RedisStore.Keys
+  alias MirrorNeuron.Persistence.RedisStore.RecordVersions
   alias MirrorNeuron.Persistence.RedisStore.Results
   alias MirrorNeuron.Persistence.RedisStore.Values
 
@@ -36,6 +37,7 @@ defmodule MirrorNeuron.Persistence.RedisStore.Checkpoints do
     if tonumber(guard.lease_epoch) ~= tonumber(ARGV[2]) or
        guard.status == 'cancelling' or guard.status == 'cancelled' then return -1 end
     redis.call('SET', KEYS[2], ARGV[1])
+    redis.call('HSET', KEYS[3], ARGV[3], ARGV[4])
     return 1
     """
 
@@ -44,11 +46,14 @@ defmodule MirrorNeuron.Persistence.RedisStore.Checkpoints do
            Connection.command([
              "EVAL",
              script,
-             "2",
+             "3",
              Keys.key("job", job_id, "guard"),
              Keys.key("job", job_id, "retry_checkpoint"),
+             RecordVersions.key(:job),
              Jason.encode!(checkpoint),
-             to_string(epoch)
+             to_string(epoch),
+             job_id,
+             RecordVersions.new()
            ]) do
       Connection.wait_for_replicas()
     else
@@ -116,7 +121,8 @@ defmodule MirrorNeuron.Persistence.RedisStore.Checkpoints do
   @doc false
   def clear_job_attempt_state(job_id) do
     with {:ok, agent_ids} <- Connection.command(["SMEMBERS", Keys.key("job", job_id, "agents")]),
-         {:ok, delivery_keys} <- Connection.command(["SMEMBERS", Keys.delivery_index_key(job_id)]),
+         {:ok, delivery_keys} <-
+           Connection.command(["SMEMBERS", Keys.delivery_index_key(job_id)]),
          attempt_keys <-
            Enum.reject(
              delivery_keys,

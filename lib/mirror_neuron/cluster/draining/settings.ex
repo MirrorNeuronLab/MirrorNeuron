@@ -14,15 +14,7 @@ defmodule MirrorNeuron.Cluster.NodeDrainer.Settings do
 
   def due_drain_state?(_state), do: false
 
-  def list_jobs(opts) do
-    store = redis_store(opts)
-
-    if function_exported?(store, :list_jobs, 0) do
-      store.list_jobs()
-    else
-      {:ok, []}
-    end
-  end
+  def list_jobs(opts), do: redis_store(opts).list_active_jobs()
 
   def list_node_states(opts) do
     node_state = node_state_module(opts)

@@ -7,7 +7,10 @@ defmodule MirrorNeuron.Persistence.RedisStore.Jobs do
   alias MirrorNeuron.Persistence.JobSummary
   alias MirrorNeuron.Persistence.RedisStore.Keys
   alias MirrorNeuron.Persistence.RedisStore.Results
+  alias MirrorNeuron.Persistence.RedisStore.Projections
+  alias MirrorNeuron.Persistence.RedisStore.RecordVersions
   alias MirrorNeuron.Persistence.RedisStore.RetentionPolicy
+  alias MirrorNeuron.Persistence.RedisStore.UnfinishedJobs
   alias MirrorNeuron.Persistence.RedisStore.Values
 
   @jobs_set "jobs"
@@ -39,12 +42,12 @@ defmodule MirrorNeuron.Persistence.RedisStore.Jobs do
           do: Map.put(job_map, "workflow_state", projection_workflow),
           else: job_map
 
-      encoded_summary = Jason.encode!(job_summary(job_id, summary_source))
+      summary = job_summary(job_id, summary_source)
       encoded_guard = Jason.encode!(Guards.job_guard(job_id, job_map))
 
       with :ok <- Guards.validate_job_lease_epoch(job_id, job_map),
            {:ok, results} <-
-             persist_fenced_job(job_id, encoded, encoded_summary, encoded_guard, job_map),
+             persist_fenced_job(job_id, encoded, summary, encoded_guard, job_map),
            :ok <- Results.expect_persist_job_results(results),
            :ok <- JobRetention.apply_job_retention(job_id, job_map),
            :ok <- Connection.wait_for_replicas() do
@@ -86,11 +89,13 @@ defmodule MirrorNeuron.Persistence.RedisStore.Jobs do
              Keys.key("job", job_id, "guard"),
              Keys.key(@jobs_set),
              Keys.key("job", job_id, "events"),
-             Keys.key("job", job_id, "event_cursor")
+             Keys.key("job", job_id, "event_cursor"),
+             UnfinishedJobs.key(),
+             RecordVersions.key(:job)
            ],
            [
              encoded,
-             summary,
+             Jason.encode!(summary),
              guard,
              job_id,
              to_string(epoch || -1),
@@ -98,7 +103,9 @@ defmodule MirrorNeuron.Persistence.RedisStore.Jobs do
              event_id,
              to_string(RetentionPolicy.event_max_count()),
              to_string(RetentionPolicy.event_ttl_seconds()),
-             Keys.channel("events", job_id)
+             Keys.channel("events", job_id),
+             UnfinishedJobs.state(summary),
+             RecordVersions.new()
            ]
          ) do
       {:ok, -1} ->
@@ -127,12 +134,12 @@ defmodule MirrorNeuron.Persistence.RedisStore.Jobs do
   def persist_job_projection(job_id, job_map) when is_map(job_map) do
     with :ok <- Values.validate_identifier("job_id", job_id),
          {:ok, job_map} <- with_run_clock(job_id, job_map) do
-      encoded_summary = Jason.encode!(job_summary(job_id, job_map))
+      summary = job_summary(job_id, job_map)
       encoded_guard = Jason.encode!(Guards.job_guard(job_id, job_map, :projection))
 
       with :ok <- Guards.validate_job_lease_epoch(job_id, job_map),
            {:ok, results} <-
-             persist_fenced_job_projection(job_id, encoded_summary, encoded_guard, job_map),
+             persist_fenced_job_projection(job_id, summary, encoded_guard, job_map),
            :ok <- Results.expect_persist_job_projection_results(results),
            :ok <- JobRetention.apply_job_projection_retention(job_id, job_map),
            :ok <- Connection.wait_for_replicas() do
@@ -231,6 +238,26 @@ defmodule MirrorNeuron.Persistence.RedisStore.Jobs do
     end
   end
 
+  # Periodic work uses the lists below. They never read a finished run.
+  defdelegate list_active_job_ids(), to: UnfinishedJobs, as: :list_active_ids
+
+  def list_active_jobs do
+    with {:ok, job_ids} <- UnfinishedJobs.list_active_ids(), do: fetch_jobs(job_ids)
+  end
+
+  def list_active_job_summaries do
+    with {:ok, job_ids} <- UnfinishedJobs.list_active_ids(), do: fetch_job_summaries(job_ids)
+  end
+
+  def list_recoverable_job_summaries do
+    with {:ok, job_ids} <- UnfinishedJobs.list_recoverable_ids(),
+         do: fetch_job_summaries(job_ids)
+  end
+
+  @doc "Reads each run again only after it changed; see `Projections`."
+  def project_jobs(job_ids, name, function),
+    do: Projections.project(:job, job_ids, name, function)
+
   def execution_exists?(run_id) do
     with :ok <- Values.validate_identifier("run_id", run_id) do
       case Connection.command(["EXISTS", Keys.key("job", run_id)]) do
@@ -283,6 +310,4 @@ defmodule MirrorNeuron.Persistence.RedisStore.Jobs do
   end
 
   defp job_summary(job_id, job), do: JobSummary.build(job_id, job)
-
-  def missing_job?(job_id, reason), do: reason == "job #{job_id} was not found"
 end

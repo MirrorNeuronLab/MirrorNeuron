@@ -29,7 +29,7 @@ defmodule MirrorNeuron.Grpc.JobProjectionTest do
         "manifest" => %{"metadata" => %{"blueprint_id" => "cctv_operator"}}
       }
 
-      [run] = JobProjection.runs([record])
+      run = JobProjection.run(record)
       assert run["blueprint_id"] == "cctv_operator"
       assert run["job_id"] == "job_co-80c6315f"
       assert run["run_id"] == "run_co-3ec70d6e"

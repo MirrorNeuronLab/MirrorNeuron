@@ -84,7 +84,7 @@ defmodule MirrorNeuron.Runtime.NodeAdmissionTest do
       end)
     end
 
-    def list_job_ids,
+    def list_active_job_ids,
       do: {:ok, Agent.get(__MODULE__, &Enum.map(&1.jobs, fn j -> j["job_id"] end))}
 
     def put_jobs(jobs), do: Agent.update(__MODULE__, &Map.put(&1, :jobs, jobs))

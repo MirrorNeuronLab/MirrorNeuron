@@ -30,9 +30,7 @@ defmodule MirrorNeuron.ReconciliationCase do
     def put_evals(evals),
       do: :persistent_term.put({__MODULE__, :evals}, Map.new(evals, &{&1["eval_id"], &1}))
 
-    def list_jobs, do: {:ok, :persistent_term.get({__MODULE__, :jobs}, [])}
-
-    def list_job_summaries do
+    def list_active_job_summaries do
       jobs =
         :persistent_term.get({__MODULE__, :jobs}, [])
         |> Enum.map(fn job ->

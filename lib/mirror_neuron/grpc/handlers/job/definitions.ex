@@ -65,7 +65,7 @@ defmodule MirrorNeuron.Grpc.Handlers.Job.Definitions do
   end
 
   def list_jobs(request, _stream) do
-    case MirrorNeuron.list_stable_jobs_page(
+    case MirrorNeuron.list_stable_jobs_page(:job_summary, &JobProjection.summary/1,
            include_archived: request.include_archived,
            page_size: Encoding.page_size(request.page_size),
            page_token: Support.blank_to_nil(request.page_token)
@@ -73,7 +73,7 @@ defmodule MirrorNeuron.Grpc.Handlers.Job.Definitions do
       {:ok, jobs, next_page_token} ->
         items =
           if Map.get(request, :local_only, false) do
-            JobProjection.summaries(jobs)
+            jobs
           else
             remote_jobs =
               FederationRegistry.projections()
@@ -81,7 +81,7 @@ defmodule MirrorNeuron.Grpc.Handlers.Job.Definitions do
                 &(not request.include_archived and Map.get(&1, "status") == "archived")
               )
 
-            JobProjection.summaries(jobs) ++ remote_jobs
+            jobs ++ remote_jobs
           end
 
         Encoding.response(%{

@@ -23,6 +23,9 @@ defmodule MirrorNeuron.Runtime.LocalRecovery.ScanTest do
       restore_system_env("MN_REDIS_NAMESPACE", old_system_namespace)
     end)
 
+    # A running Core has built its index before a periodic scan uses it.
+    assert {:ok, _repairs} = RedisStore.repair_recovery_indexes()
+
     {:ok, namespace: namespace}
   end
 

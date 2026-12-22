@@ -2,6 +2,7 @@ defmodule MirrorNeuron.Persistence.CancellationStore do
   @moduledoc false
 
   alias MirrorNeuron.Config
+  alias MirrorNeuron.Persistence.RedisStore.{RecordVersions, UnfinishedJobs}
 
   @clearable_statuses ["pending", "acknowledged"]
 
@@ -77,6 +78,8 @@ defmodule MirrorNeuron.Persistence.CancellationStore do
       '"acknowledged_nodes":[]'
     )
     redis.call("set", KEYS[1], updated_job)
+    redis.call("hset", KEYS[8], ARGV[3], "active")
+    redis.call("hset", KEYS[9], ARGV[3], ARGV[4])
 
     local encoded_summary = redis.call("get", KEYS[2])
     if encoded_summary then
@@ -105,7 +108,7 @@ defmodule MirrorNeuron.Persistence.CancellationStore do
     case command([
            "EVAL",
            script,
-           "7",
+           "9",
            job_key(job_id),
            job_summary_key(job_id),
            cancellation_key(job_id),
@@ -113,9 +116,12 @@ defmodule MirrorNeuron.Persistence.CancellationStore do
            lease_epoch_key(job_id),
            lease_key(job_id),
            job_guard_key(job_id),
+           UnfinishedJobs.key(),
+           RecordVersions.key(:job),
            Jason.encode!(cancellation),
            now,
-           job_id
+           job_id,
+           RecordVersions.new()
          ]) do
       {:ok, ["created", encoded]} -> decode_result(:created, encoded)
       {:ok, ["existing", encoded]} -> decode_result(:existing, encoded)
@@ -444,6 +450,8 @@ defmodule MirrorNeuron.Persistence.CancellationStore do
         job["result"] = {reason = "cancelled by durable cluster cancellation"}
         job["cancellation"] = cancellation
         redis.call("set", KEYS[2], cjson.encode(job))
+        redis.call("hdel", KEYS[7], ARGV[3])
+        redis.call("hset", KEYS[8], ARGV[3], ARGV[4])
       end
 
       local encoded_summary = redis.call("get", KEYS[3])
@@ -475,16 +483,19 @@ defmodule MirrorNeuron.Persistence.CancellationStore do
     case command([
            "EVAL",
            script,
-           "6",
+           "8",
            cancellation_key(job_id),
            job_key(job_id),
            job_summary_key(job_id),
            cancellations_key(),
            job_guard_key(job_id),
            lease_epoch_key(job_id),
+           UnfinishedJobs.key(),
+           RecordVersions.key(:job),
            node_name,
            now,
-           job_id
+           job_id,
+           RecordVersions.new()
          ]) do
       {:ok, [status, encoded]} when status in ["completed", "pending", "not_target"] ->
         with {:ok, cancellation} <- Jason.decode(encoded) do

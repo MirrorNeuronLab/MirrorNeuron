@@ -62,14 +62,14 @@ defmodule MirrorNeuron.Grpc.Handlers.Job.Runs do
   end
 
   defp list_local_runs(request) do
-    case MirrorNeuron.list_runs_page(request.job_id,
+    case MirrorNeuron.list_runs_page(request.job_id, :run_record, &JobProjection.run_record/1,
            page_size: Encoding.page_size(request.page_size),
            page_token: Support.blank_to_nil(request.page_token)
          ) do
       {:ok, runs, next_page_token} ->
         Encoding.response(%{
           "job_id" => request.job_id,
-          "items" => JobProjection.runs(runs),
+          "items" => Enum.map(runs, &JobProjection.observe_run(&1, request.job_id)),
           "next_page_token" => next_page_token
         })
 

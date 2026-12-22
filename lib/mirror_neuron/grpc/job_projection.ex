@@ -49,9 +49,11 @@ defmodule MirrorNeuron.Grpc.JobProjection do
     |> compact_bundle_ref()
   end
 
-  def summaries(definitions) when is_list(definitions), do: Enum.map(definitions, &summary/1)
+  def run(record, run_id \\ nil) when is_map(record),
+    do: record |> run_record(run_id) |> observe_run(record["job_id"])
 
-  def run(record, run_id \\ nil) when is_map(record) do
+  @doc "The part of a run projection that changes only when the saved run does."
+  def run_record(record, run_id \\ nil) when is_map(record) do
     resolved_run_id = run_id || record["run_id"] || record["job_id"]
 
     stable_job_id = record["stable_job_id"]
@@ -61,20 +63,25 @@ defmodule MirrorNeuron.Grpc.JobProjection do
     |> Map.put("record_source", "runtime")
     |> Map.put("observation", %{
       "revision" => projection_revision(record),
-      "observed_at" => MirrorNeuron.Runtime.timestamp(),
       "updated_at" => record["updated_at"]
     })
-    |> Map.put("retry", retry_summary(record))
     |> Map.put("job_id", stable_job_id)
     |> Map.put("run_id", resolved_run_id)
     |> Map.put(
       "blueprint_id",
       get_in(record, ["manifest", "metadata", "blueprint_id"]) || record["graph_id"]
     )
-    |> put_admission(record, resolved_run_id)
     |> put_run_data_ref(record)
     |> Map.put_new("attempt_id", "#{resolved_run_id}:#{Map.get(record, "attempt", 1)}")
     |> compact_reference("manifest_ref")
+  end
+
+  @doc "Adds the observation time, retry eligibility and queue position of a run record."
+  def observe_run(run, checkpoint_id) when is_map(run) do
+    run
+    |> put_in(["observation", "observed_at"], MirrorNeuron.Runtime.timestamp())
+    |> Map.put("retry", retry_summary(run["status"], checkpoint_id))
+    |> put_admission()
   end
 
   def run_detail(record, run_id) when is_map(record) do
@@ -131,17 +138,17 @@ defmodule MirrorNeuron.Grpc.JobProjection do
     do:
       record |> Jason.encode!() |> then(&:crypto.hash(:sha256, &1)) |> Base.encode16(case: :lower)
 
-  defp put_admission(projected, %{"status" => "queued"}, run_id) do
-    case MirrorNeuron.Runtime.NodeAdmission.receipt(run_id) do
-      {:ok, admission} -> Map.put(projected, "admission", admission)
-      _ -> projected
+  defp put_admission(%{"status" => "queued"} = run) do
+    case MirrorNeuron.Runtime.NodeAdmission.receipt(run["run_id"]) do
+      {:ok, admission} -> Map.put(run, "admission", admission)
+      _ -> run
     end
   end
 
-  defp put_admission(projected, _record, _run_id), do: projected
+  defp put_admission(run), do: run
 
-  defp retry_summary(%{"status" => "failed"} = record) do
-    case MirrorNeuron.Persistence.RedisStore.fetch_run_checkpoint(record["job_id"]) do
+  defp retry_summary("failed", checkpoint_id) do
+    case MirrorNeuron.Persistence.RedisStore.fetch_run_checkpoint(checkpoint_id) do
       {:ok, checkpoint} ->
         %{
           "checkpoint_available" => true,
@@ -160,7 +167,7 @@ defmodule MirrorNeuron.Grpc.JobProjection do
     end
   end
 
-  defp retry_summary(_), do: nil
+  defp retry_summary(_status, _checkpoint_id), do: nil
 
   defp put_run_data_ref(projected, record) do
     case MirrorNeuron.Artifacts.SharedStorage.run_data_ref(record) do
@@ -168,8 +175,6 @@ defmodule MirrorNeuron.Grpc.JobProjection do
       ref -> Map.put(projected, "run_data_ref", ref)
     end
   end
-
-  def runs(records) when is_list(records), do: Enum.map(records, &run/1)
 
   def schedule(record) when is_map(record) do
     record

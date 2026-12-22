@@ -21,8 +21,8 @@ defmodule MirrorNeuron.Runtime.StableJob do
   defdelegate get(job_id), to: Queries
   defdelegate list(), to: Queries
   defdelegate list(opts), to: Queries
-  defdelegate list_page(), to: Queries
-  defdelegate list_page(opts), to: Queries
+  defdelegate ownership(job_id), to: Queries
+  defdelegate list_page(name, function, opts), to: Queries
   defdelegate update(job_id, attrs), to: Lifecycle
   defdelegate update(job_id, attrs, opts), to: Lifecycle
   defdelegate replace_bundle(job_id, input), to: Lifecycle
@@ -37,8 +37,7 @@ defmodule MirrorNeuron.Runtime.StableJob do
   defdelegate scheduled_transition(job_id), to: ScheduledService
   defdelegate scheduled_transition(job_id, opts), to: ScheduledService
   defdelegate list_runs(job_id), to: Queries
-  defdelegate list_runs_page(job_id), to: Queries
-  defdelegate list_runs_page(job_id, opts), to: Queries
+  defdelegate list_runs_page(job_id, name, function, opts), to: Queries
   defdelegate reset_data(job_id), to: Lifecycle
   defdelegate delete(job_id), to: Lifecycle
   defdelegate delete(job_id, opts), to: Lifecycle

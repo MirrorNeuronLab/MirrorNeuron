@@ -97,6 +97,7 @@ defmodule MirrorNeuron.RuntimeFlowCase do
 
     start_supervised!({Redix, {url, [name: MirrorNeuron.Redis.Connection]}})
     start_supervised!(MirrorNeuron.Persistence.ProtectedRedis)
+    start_supervised!(MirrorNeuron.Persistence.RedisStore.Projections)
     start_supervised!({Registry, keys: :duplicate, name: MirrorNeuron.Runtime.SignalRegistry})
     :ok
   end

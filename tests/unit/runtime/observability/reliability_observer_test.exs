@@ -9,7 +9,7 @@ defmodule MirrorNeuron.Runtime.ReliabilityObserverTest do
   defmodule RedisStoreStub do
     def put_jobs(jobs), do: :persistent_term.put({__MODULE__, :jobs}, jobs)
 
-    def list_jobs, do: {:ok, :persistent_term.get({__MODULE__, :jobs}, [])}
+    def list_active_job_summaries, do: {:ok, :persistent_term.get({__MODULE__, :jobs}, [])}
   end
 
   defmodule EventBusStub do
@@ -136,7 +136,7 @@ defmodule MirrorNeuron.Runtime.ReliabilityObserverTest do
     assert_receive {:event_published, "observer-degraded-job",
                     %{type: :job_reliability_restored, mode: "multi_node"}}
 
-    assert {:ok, [persisted]} = RedisStoreStub.list_jobs()
+    assert {:ok, [persisted]} = RedisStoreStub.list_active_job_summaries()
     assert persisted["requested_recovery_policy"] == "cluster_recover"
     assert persisted["recovery_policy"] == "local_restart"
     assert get_in(persisted, ["reliability", "degraded"]) == true

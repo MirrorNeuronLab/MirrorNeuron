@@ -84,7 +84,7 @@ defmodule MirrorNeuron.Cluster.NodeMonitorTest do
   defmodule RedisStoreStub do
     def put_jobs(jobs), do: :persistent_term.put({__MODULE__, :jobs}, jobs)
 
-    def list_jobs do
+    def list_active_job_summaries do
       {:ok, :persistent_term.get({__MODULE__, :jobs}, [])}
     end
 

@@ -10,20 +10,7 @@ defmodule MirrorNeuron.Cluster.Reconciler.Jobs do
       Map.get(job, "recovery_requires_review") == true
   end
 
-  def list_reconciliation_jobs(opts) do
-    store = Options.redis_store(opts)
-
-    cond do
-      function_exported?(store, :list_job_summaries, 0) ->
-        store.list_job_summaries()
-
-      function_exported?(store, :list_jobs, 0) ->
-        store.list_jobs()
-
-      true ->
-        {:ok, []}
-    end
-  end
+  def list_reconciliation_jobs(opts), do: Options.redis_store(opts).list_active_job_summaries()
 
   def fetch_reconciliation_job(job, opts) do
     store = Options.redis_store(opts)

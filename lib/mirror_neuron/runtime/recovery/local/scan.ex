@@ -13,7 +13,7 @@ defmodule MirrorNeuron.Runtime.LocalRecovery.Scan do
       repair_recovery_indexes()
     end
 
-    with {:ok, jobs} <- RedisStore.list_job_summaries() do
+    with {:ok, jobs} <- RedisStore.list_recoverable_job_summaries() do
       jobs
       |> Enum.filter(&Eligibility.recoverable_job_status?/1)
       |> Enum.reduce(%{checked: 0, recovered: 0, paused: 0, skipped: 0, failed: 0, jobs: []}, fn
@@ -72,6 +72,7 @@ defmodule MirrorNeuron.Runtime.LocalRecovery.Scan do
     Map.get(result, :repaired_jobs, 0) +
       Map.get(result, :repaired_agents, 0) +
       Map.get(result, :removed_stale_jobs, 0) +
+      Map.get(result, :repaired_unfinished_jobs, 0) +
       Map.get(result, :removed_stale_agents, 0) +
       Map.get(result, :repaired_recovery_evals, 0) +
       Map.get(result, :removed_stale_recovery_evals, 0)

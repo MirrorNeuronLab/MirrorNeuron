@@ -4,6 +4,7 @@ defmodule MirrorNeuron.Persistence.RedisStore.Bundles do
   alias MirrorNeuron.Persistence.RedisStore.Connection
   alias MirrorNeuron.Persistence.RedisStore.Keys
   alias MirrorNeuron.Persistence.RedisStore.RetentionPolicy
+  alias MirrorNeuron.Persistence.RedisStore.RetentionRecord
   alias MirrorNeuron.Persistence.RedisStore.ScheduleIndex
   alias MirrorNeuron.Persistence.RedisStore.Values
 
@@ -81,13 +82,13 @@ defmodule MirrorNeuron.Persistence.RedisStore.Bundles do
          {:ok, schedule_ids} <- ScheduleIndex.raw_schedule_index_ids(),
          {:ok, version_keys} <-
            Connection.scan_keys(Keys.key("deployment", "key", "*", "version", "*")),
-         reference_keys <-
-           Enum.map(job_ids, &Keys.key("job", &1)) ++
-             Enum.map(schedule_ids, &Keys.key("schedule", &1)) ++ version_keys,
+         {:ok, job_fingerprints} <- job_bundle_fingerprints(job_ids),
+         reference_keys <- Enum.map(schedule_ids, &Keys.key("schedule", &1)) ++ version_keys,
          {:ok, records} <- fetch_bundle_reference_records(reference_keys) do
       fingerprints =
         records
-        |> Enum.flat_map(&bundle_fingerprints/1)
+        |> Enum.flat_map(&RetentionRecord.bundle_fingerprints/1)
+        |> Enum.concat(job_fingerprints)
         |> Enum.uniq()
         |> Enum.sort()
 
@@ -95,6 +96,22 @@ defmodule MirrorNeuron.Persistence.RedisStore.Bundles do
     else
       {:error, reason} -> {:error, Values.format_reason(reason)}
       other -> {:error, Values.format_reason(other)}
+    end
+  end
+
+  defp job_bundle_fingerprints(job_ids) do
+    with {:ok, records} <- RetentionRecord.list(job_ids) do
+      Enum.reduce_while(records, {:ok, []}, fn
+        {_job_id, {:ok, record}}, {:ok, fingerprints} ->
+          {:cont, {:ok, record.bundle_fingerprints ++ fingerprints}}
+
+        {_job_id, {:error, :not_found}}, acc ->
+          {:cont, acc}
+
+        {job_id, {:error, reason}}, _acc ->
+          redis_key = Keys.key("job", job_id)
+          {:halt, {:error, {:unreadable_bundle_reference_record, redis_key, reason}}}
+      end)
     end
   end
 
@@ -147,15 +164,6 @@ defmodule MirrorNeuron.Persistence.RedisStore.Bundles do
   defp reverse_record_result({:ok, records}), do: {:ok, Enum.reverse(records)}
 
   defp reverse_record_result({:error, _reason} = error), do: error
-
-  defp bundle_fingerprints(record) do
-    [
-      get_in(record, ["manifest_ref", "bundle_fingerprint"]),
-      get_in(record, ["bundle_ref", "bundle_fingerprint"]),
-      Map.get(record, "bundle_fingerprint")
-    ]
-    |> Enum.filter(&(is_binary(&1) and &1 != ""))
-  end
 
   defp expire_persistent_bundle_archives(archive_refs, ttl_seconds) do
     Enum.reduce_while(archive_refs, {:ok, 0}, fn {_fingerprint, redis_key}, {:ok, count} ->

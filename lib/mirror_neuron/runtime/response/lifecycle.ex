@@ -17,12 +17,13 @@ defmodule MirrorNeuron.Runtime.JobResponse.Lifecycle do
 
   def enabled?(_definition), do: false
 
+  @doc "Whether this node should run a response process for the definition."
+  def runs_here?(definition),
+    do: enabled?(definition) and definition["status"] == "active" and local_owner?(definition)
+
   def ensure_started(definition) when is_map(definition) do
     cond do
-      not enabled?(definition) or definition["status"] != "active" ->
-        stop(definition)
-
-      not local_owner?(definition) ->
+      not runs_here?(definition) ->
         stop(definition)
 
       not process_ready?(@supervisor) or not process_ready?(@registry) ->

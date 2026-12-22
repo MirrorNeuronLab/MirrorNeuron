@@ -591,6 +591,15 @@ Periodic local recovery makes the same decision from compact job summaries and
 also skips jobs whose runner is live before loading their full state.
 If Redis reports a failure during startup index repair, the next periodic scan
 retries the repair so retained runs can be rediscovered.
+Idle work does not grow with saved history. The scripts that write a run's
+status also maintain the `jobs:unfinished` index, and startup repair rebuilds it
+from the saved runs. Admission, placement, recovery, orphan sweeps, drains and the
+reliability observer read only runs in this index. Admission and placement still
+read the full durable record of each active run. Every write of a run or Job
+definition also replaces its version token. Retention, definition reconcilers
+and the job and run listings that peers poll keep the few fields they need in
+memory and read a saved record again only after its token changes. Every Core
+that shares a Redis namespace must maintain the index and the tokens.
 Compact monitoring reads separately persisted agent projections containing only
 liveness, queue pressure, error, lease, and sandbox fields; local agent state,
 inflight payloads, pending payload copies, and recovery encodings are never

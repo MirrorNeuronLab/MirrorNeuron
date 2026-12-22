@@ -2,6 +2,7 @@ defmodule MirrorNeuron.Cluster.FederatedJobRouting do
   @moduledoc false
 
   alias MirrorNeuron.Cluster.{FederationClient, FederationRegistry}
+  alias MirrorNeuron.Runtime.StableJob
 
   @doc false
   def job_owner(job_id, dependencies \\ [])
@@ -9,7 +10,7 @@ defmodule MirrorNeuron.Cluster.FederatedJobRouting do
   def job_owner(job_id, dependencies) when is_binary(job_id) do
     owner(
       job_id,
-      local_lookup: Keyword.get(dependencies, :local_lookup, &MirrorNeuron.get_job/1),
+      local_lookup: Keyword.get(dependencies, :local_lookup, &StableJob.ownership/1),
       projection_owner:
         Keyword.get(dependencies, :projection_owner, &FederationRegistry.projection_owner/1),
       discover_owner:

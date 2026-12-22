@@ -5,9 +5,11 @@ defmodule MirrorNeuron.Persistence.RedisStore.JobCleanup do
   alias MirrorNeuron.Artifacts.JobStore
   alias MirrorNeuron.Persistence.RedisStore.Jobs
   alias MirrorNeuron.Persistence.RedisStore.Keys
+  alias MirrorNeuron.Persistence.RedisStore.RecordVersions
   alias MirrorNeuron.Persistence.RedisStore.Results
   alias MirrorNeuron.Persistence.RedisStore.Services
   alias MirrorNeuron.Artifacts.SharedStorage
+  alias MirrorNeuron.Persistence.RedisStore.UnfinishedJobs
   alias MirrorNeuron.Persistence.RedisStore.Values
 
   @jobs_set "jobs"
@@ -20,7 +22,8 @@ defmodule MirrorNeuron.Persistence.RedisStore.JobCleanup do
          :ok <- cleanup_shared_storage(job_id, job_map),
          :ok <- JobStore.cleanup_job(job_id),
          {:ok, agent_ids} <- Connection.command(["SMEMBERS", Keys.key("job", job_id, "agents")]),
-         {:ok, delivery_keys} <- Connection.command(["SMEMBERS", Keys.delivery_index_key(job_id)]),
+         {:ok, delivery_keys} <-
+           Connection.command(["SMEMBERS", Keys.delivery_index_key(job_id)]),
          {:ok, delivery_receipts} <-
            Connection.scan_keys(Keys.key("job", job_id, "delivery", "*", "*")),
          :ok <-
@@ -72,7 +75,9 @@ defmodule MirrorNeuron.Persistence.RedisStore.JobCleanup do
     with {:ok, results} <-
            Connection.transaction([
              ["DEL" | keys],
-             ["SREM", Keys.key(@jobs_set), job_id]
+             ["SREM", Keys.key(@jobs_set), job_id],
+             ["HDEL", UnfinishedJobs.key(), job_id],
+             ["HDEL", RecordVersions.key(:job), job_id]
            ]),
          :ok <- Results.expect_no_redis_errors(results),
          :ok <- Connection.wait_for_replicas() do

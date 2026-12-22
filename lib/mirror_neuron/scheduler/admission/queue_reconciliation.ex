@@ -43,9 +43,10 @@ defmodule MirrorNeuron.Runtime.QueueReconciliation do
   end
 
   # A saved run holds its whole manifest and workflow state. This sweep runs
-  # every few seconds, so it reads one run at a time and keeps three fields.
+  # every few seconds, so it skips finished runs, reads one run at a time and
+  # keeps three fields.
   defp unfinished_local_runs do
-    with {:ok, ids} <- store().list_job_ids() do
+    with {:ok, ids} <- store().list_active_job_ids() do
       Enum.reduce_while(ids, {:ok, []}, fn id, {:ok, runs} ->
         case store().fetch_admission_job(id) do
           {:ok, job, _witness} ->

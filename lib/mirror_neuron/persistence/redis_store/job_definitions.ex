@@ -3,6 +3,8 @@ defmodule MirrorNeuron.Persistence.RedisStore.JobDefinitions do
 
   alias MirrorNeuron.Persistence.RedisStore.Connection
   alias MirrorNeuron.Persistence.RedisStore.Keys
+  alias MirrorNeuron.Persistence.RedisStore.Projections
+  alias MirrorNeuron.Persistence.RedisStore.RecordVersions
   alias MirrorNeuron.Persistence.RedisStore.Results
   alias MirrorNeuron.Persistence.RedisStore.Values
 
@@ -26,7 +28,8 @@ defmodule MirrorNeuron.Persistence.RedisStore.JobDefinitions do
       with {:ok, results} <-
              Connection.transaction([
                ["SET", Keys.key("job-definition", job_id), Jason.encode!(definition)],
-               ["SADD", Keys.key(@job_definitions_set), job_id]
+               ["SADD", Keys.key(@job_definitions_set), job_id],
+               ["HSET", RecordVersions.key(:job_definition), job_id, RecordVersions.new()]
              ]),
            :ok <- Results.expect_no_redis_errors(results),
            :ok <- Connection.wait_for_replicas() do
@@ -50,13 +53,16 @@ defmodule MirrorNeuron.Persistence.RedisStore.JobDefinitions do
              if redis.call('EXISTS', KEYS[1]) == 1 then return 0 end
              redis.call('SET', KEYS[1], ARGV[1])
              redis.call('SADD', KEYS[2], ARGV[2])
+             redis.call('HSET', KEYS[3], ARGV[2], ARGV[3])
              return 1
              """,
-             "2",
+             "3",
              Keys.key("job-definition", job_id),
              Keys.key(@job_definitions_set),
+             RecordVersions.key(:job_definition),
              Jason.encode!(definition),
-             job_id
+             job_id,
+             RecordVersions.new()
            ]) do
       case result do
         1 -> with :ok <- Connection.wait_for_replicas(), do: {:ok, definition}
@@ -76,12 +82,16 @@ defmodule MirrorNeuron.Persistence.RedisStore.JobDefinitions do
              local prior = redis.call('GET', KEYS[1])
              if not prior or tonumber(cjson.decode(prior).revision) ~= tonumber(ARGV[1]) then return 0 end
              redis.call('SET', KEYS[1], ARGV[2])
+             redis.call('HSET', KEYS[2], ARGV[3], ARGV[4])
              return 1
              """,
-             "1",
+             "2",
              Keys.key("job-definition", job_id),
+             RecordVersions.key(:job_definition),
              to_string(revision),
-             Jason.encode!(definition)
+             Jason.encode!(definition),
+             job_id,
+             RecordVersions.new()
            ]) do
       case result do
         1 -> with :ok <- Connection.wait_for_replicas(), do: {:ok, definition}
@@ -113,23 +123,56 @@ defmodule MirrorNeuron.Persistence.RedisStore.JobDefinitions do
   end
 
   def list_job_definitions do
-    with {:ok, definitions} <- reduce_job_definitions([], &[&1 | &2]),
-         do: {:ok, Enum.reverse(definitions)}
-  end
-
-  # A definition holds its whole manifest. Periodic work uses this to hold one
-  # definition at a time instead of all of them.
-  def reduce_job_definitions(initial, function) do
-    with {:ok, job_ids} <- Connection.command(["SMEMBERS", Keys.key(@job_definitions_set)]) do
+    with {:ok, job_ids} <- list_job_definition_ids() do
       job_ids
-      |> Enum.sort()
-      |> Enum.reduce_while({:ok, initial}, fn job_id, {:ok, acc} ->
+      |> Enum.reduce_while({:ok, []}, fn job_id, {:ok, definitions} ->
         case fetch_job_definition(job_id) do
-          {:ok, definition} -> {:cont, {:ok, function.(definition, acc)}}
+          {:ok, definition} -> {:cont, {:ok, [definition | definitions]}}
           {:error, reason} -> {:halt, {:error, reason}}
         end
       end)
-    else
+      |> case do
+        {:ok, definitions} -> {:ok, Enum.reverse(definitions)}
+        error -> error
+      end
+    end
+  end
+
+  @doc """
+  Lists `function.(job_id, definition)` for every definition.
+
+  A definition holds its whole manifest. Periodic work and listings use this to
+  read a definition again only after it changed; see `Projections`.
+  """
+  def list_projected_job_definitions(name, function) do
+    with {:ok, job_ids} <- list_job_definition_ids(),
+         :ok <- Projections.prune(:job_definition, job_ids),
+         {:ok, results} <- Projections.project(:job_definition, job_ids, name, function) do
+      Enum.reduce_while(results, {:ok, []}, fn
+        {_job_id, {:ok, value}}, {:ok, values} -> {:cont, {:ok, [value | values]}}
+        {_job_id, {:error, :not_found}}, acc -> {:cont, acc}
+        {_job_id, error}, _acc -> {:halt, error}
+      end)
+      |> case do
+        {:ok, values} -> {:ok, Enum.reverse(values)}
+        error -> error
+      end
+    end
+  end
+
+  def project_job_definition(job_id, name, function) do
+    with :ok <- Values.validate_identifier("job_id", job_id),
+         {:ok, [{^job_id, result}]} <-
+           Projections.project(:job_definition, [job_id], name, function) do
+      if result == {:error, :not_found},
+        do: {:error, "job #{job_id} was not found"},
+        else: result
+    end
+  end
+
+  defp list_job_definition_ids do
+    case Connection.command(["SMEMBERS", Keys.key(@job_definitions_set)]) do
+      {:ok, job_ids} -> {:ok, Enum.sort(job_ids)}
       {:error, reason} -> {:error, Values.format_reason(reason)}
     end
   end
@@ -139,7 +182,8 @@ defmodule MirrorNeuron.Persistence.RedisStore.JobDefinitions do
          {:ok, results} <-
            Connection.transaction([
              ["DEL", Keys.key("job-definition", job_id)],
-             ["SREM", Keys.key(@job_definitions_set), job_id]
+             ["SREM", Keys.key(@job_definitions_set), job_id],
+             ["HDEL", RecordVersions.key(:job_definition), job_id]
            ]),
          :ok <- Results.expect_no_redis_errors(results),
          :ok <- Connection.wait_for_replicas() do

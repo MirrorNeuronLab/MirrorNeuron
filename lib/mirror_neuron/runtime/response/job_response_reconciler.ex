@@ -3,7 +3,7 @@ defmodule MirrorNeuron.Runtime.JobResponseReconciler do
   use GenServer
 
   alias MirrorNeuron.Persistence.RedisStore
-  alias MirrorNeuron.Runtime.JobResponse
+  alias MirrorNeuron.Runtime.JobResponse.Lifecycle
 
   @interval_ms 30_000
 
@@ -22,13 +22,12 @@ defmodule MirrorNeuron.Runtime.JobResponseReconciler do
 
   @impl true
   def handle_cast(:reconcile, state) do
-    reconcile()
-    {:noreply, state, :hibernate}
+    {:noreply, reconcile(state), :hibernate}
   end
 
   @impl true
   def handle_info(:reconcile, state) do
-    reconcile()
+    state = reconcile(state)
     Process.send_after(self(), :reconcile, @interval_ms)
     # Hibernating frees what the sweep read.
     {:noreply, state, :hibernate}
@@ -38,12 +37,53 @@ defmodule MirrorNeuron.Runtime.JobResponseReconciler do
   # caller's mailbox. They do not change reconciliation state or its schedule.
   def handle_info(_message, state), do: {:noreply, state}
 
-  defp reconcile do
-    RedisStore.reduce_job_definitions(:ok, fn definition, :ok ->
-      unless definition["status"] in ["relocated", "relocation_staged"],
-        do: JobResponse.ensure_started(definition)
+  # The state maps a Job to the process and definition revision that the last
+  # pass left in place. Only a Job that differs needs its whole definition.
+  defp reconcile(current) do
+    case RedisStore.list_projected_job_definitions(:response_service, &response_service/2) do
+      {:ok, services} -> services |> Enum.flat_map(&reconcile_service(&1, current)) |> Map.new()
+      {:error, _reason} -> current
+    end
+  end
 
-      :ok
-    end)
+  defp reconcile_service(%{"status" => status}, _current)
+       when status in ["relocated", "relocation_staged"],
+       do: []
+
+  defp reconcile_service(%{"job_id" => job_id} = service, current) do
+    if Lifecycle.runs_here?(service) do
+      running = running(job_id, service["revision"])
+
+      if running != [] and running == Map.take(current, [job_id]) |> Map.to_list() do
+        running
+      else
+        with {:ok, definition} <- RedisStore.fetch_job_definition(job_id) do
+          Lifecycle.ensure_started(definition)
+          running(job_id, definition["revision"])
+        else
+          _ -> []
+        end
+      end
+    else
+      Lifecycle.ensure_started(service)
+      []
+    end
+  end
+
+  defp running(job_id, revision) do
+    case Lifecycle.lookup(job_id) do
+      {:ok, pid} -> [{job_id, {pid, revision}}]
+      :error -> []
+    end
+  end
+
+  defp response_service(job_id, definition) do
+    %{
+      "job_id" => job_id,
+      "status" => definition["status"],
+      "owner_node" => definition["owner_node"],
+      "revision" => definition["revision"],
+      "manifest" => %{"response_service" => %{"enabled" => Lifecycle.enabled?(definition)}}
+    }
   end
 end
