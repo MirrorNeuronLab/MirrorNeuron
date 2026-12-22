@@ -50,7 +50,7 @@ defmodule MirrorNeuron.Grpc.JobProjection do
   end
 
   def run(record, run_id \\ nil) when is_map(record),
-    do: record |> run_record(run_id) |> observe_run(record["job_id"])
+    do: record |> run_record(run_id) |> observe_run()
 
   @doc "The part of a run projection that changes only when the saved run does."
   def run_record(record, run_id \\ nil) when is_map(record) do
@@ -77,10 +77,10 @@ defmodule MirrorNeuron.Grpc.JobProjection do
   end
 
   @doc "Adds the observation time, retry eligibility and queue position of a run record."
-  def observe_run(run, checkpoint_id) when is_map(run) do
+  def observe_run(%{"run_id" => run_id} = run) do
     run
     |> put_in(["observation", "observed_at"], MirrorNeuron.Runtime.timestamp())
-    |> Map.put("retry", retry_summary(run["status"], checkpoint_id))
+    |> Map.put("retry", retry_summary(run["status"], run_id))
     |> put_admission()
   end
 
@@ -147,8 +147,8 @@ defmodule MirrorNeuron.Grpc.JobProjection do
 
   defp put_admission(run), do: run
 
-  defp retry_summary("failed", checkpoint_id) do
-    case MirrorNeuron.Persistence.RedisStore.fetch_run_checkpoint(checkpoint_id) do
+  defp retry_summary("failed", run_id) do
+    case MirrorNeuron.Persistence.RedisStore.fetch_run_checkpoint(run_id) do
       {:ok, checkpoint} ->
         %{
           "checkpoint_available" => true,
@@ -167,7 +167,7 @@ defmodule MirrorNeuron.Grpc.JobProjection do
     end
   end
 
-  defp retry_summary(_status, _checkpoint_id), do: nil
+  defp retry_summary(_status, _run_id), do: nil
 
   defp put_run_data_ref(projected, record) do
     case MirrorNeuron.Artifacts.SharedStorage.run_data_ref(record) do

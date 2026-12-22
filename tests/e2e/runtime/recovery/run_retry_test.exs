@@ -5,7 +5,7 @@ defmodule MirrorNeuron.Runtime.RunRetryIntegrationTest do
   alias MirrorNeuron.Grpc.Handlers.Job
   alias MirrorNeuron.Persistence.RedisStore
   alias MirrorNeuron.Runtime.{RunRetry, WorkflowLedger}
-  alias Mirrorneuron.Job.V1.{PlanRunRetryRequest, RetryRunRequest}
+  alias Mirrorneuron.Job.V1.{JobRequest, PlanRunRetryRequest, RetryRunRequest, RunRequest}
 
   defmodule RetryRunner do
     def run(payload, config, opts) do
@@ -395,6 +395,35 @@ defmodule MirrorNeuron.Runtime.RunRetryIntegrationTest do
 
     assert {:ok, retained} = RedisStore.fetch_run_checkpoint(ctx.id)
     assert retained == ctx.checkpoint
+  end
+
+  test "a Job's run list and run detail both show the failed run's checkpoint", ctx do
+    job_id = "job-#{ctx.id}"
+    on_exit(fn -> RedisStore.delete_job_definition(job_id) end)
+    {:ok, _} = RedisStore.persist_job(ctx.id, Map.put(ctx.job, "stable_job_id", job_id))
+    {:ok, _} = RedisStore.create_job_definition(job_id, %{"run_ids" => [ctx.id]})
+
+    listed = fn ->
+      response = Job.list_runs(%JobRequest{job_id: job_id, page_size: 50}, nil)
+      assert [%{"job_id" => ^job_id} = run] = Jason.decode!(response.result_json)["items"]
+      assert run["run_id"] == ctx.id
+      run["retry"]
+    end
+
+    detail = fn ->
+      response = Job.get_run(%RunRequest{run_id: ctx.id}, nil)
+      Jason.decode!(response.result_json)["retry"]
+    end
+
+    revision = ctx.checkpoint["revision"]
+    assert %{"checkpoint_available" => true, "checkpoint_revision" => ^revision} = detail.()
+    assert listed.() == detail.()
+
+    # The run record does not change here, so a cached checkpoint state would show.
+    key = MirrorNeuron.Persistence.RedisStore.Keys.key("job", ctx.id, "retry_checkpoint")
+    assert {:ok, 1} = Redix.command(MirrorNeuron.Redis.Connection, ["DEL", key])
+    assert %{"checkpoint_available" => false} = listed.()
+    assert listed.() == detail.()
   end
 
   test "retry RPC distinguishes malformed overrides and a stale valid retry plan", %{id: id} do

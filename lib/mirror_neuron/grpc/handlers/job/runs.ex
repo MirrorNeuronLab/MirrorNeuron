@@ -69,7 +69,7 @@ defmodule MirrorNeuron.Grpc.Handlers.Job.Runs do
       {:ok, runs, next_page_token} ->
         Encoding.response(%{
           "job_id" => request.job_id,
-          "items" => Enum.map(runs, &JobProjection.observe_run(&1, request.job_id)),
+          "items" => Enum.map(runs, &JobProjection.observe_run/1),
           "next_page_token" => next_page_token
         })
 
