@@ -45,7 +45,10 @@ defmodule MirrorNeuron.Runner.DockerCommand do
       request = json.load(record)
   os.unlink(path('#{@request}'))
   # Podman on macOS reports the wrong owner for a moment, so an owner's mode isn't
-  # enough for the files that steps share. See `DockerWorker.Sandbox`.
+  # enough for the files that steps share. Elsewhere an access list names the users
+  # of these files, and a new file's group mode limits the list, not the group.
+  # See `DockerWorker.Sandbox`.
+  request['environment']['MN_PRIVATE_FILE_MODE'] = '660'
   with open('/proc/mounts') as mounts:
       if any(line.split()[2] == 'virtiofs' for line in mounts):
           os.umask(0)
