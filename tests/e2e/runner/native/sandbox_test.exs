@@ -96,6 +96,31 @@ defmodule MirrorNeuron.Runner.NativeTest.SandboxTest do
     assert {0, _} = run("echo x > #{data}/x", writable)
   end
 
+  test "an environment reaches the SDK program it links to, and no other file", %{root: root} do
+    home = Path.join(root, "home")
+    bin = Path.join(home, "cache/blueprint-python-envs/prepared/bin")
+    program = Path.join(home, "venv/share/mn-sdk/worker/mn-sdk")
+    private = Path.join(home, "runtime.env")
+    Enum.each([bin, Path.dirname(program)], &File.mkdir_p!/1)
+    File.write!(program, "#!/bin/sh\nprintf sdk\n")
+    File.chmod!(program, 0o755)
+    File.write!(private, "private")
+    File.ln_s!("../../../../venv/share/mn-sdk/worker/mn-sdk", Path.join(bin, "mn-sdk"))
+    File.ln_s!("../../../../runtime.env", Path.join(bin, "other"))
+
+    previous = System.get_env("MN_HOME")
+    System.put_env("MN_HOME", home)
+    on_exit(fn -> restore_env("MN_HOME", previous) end)
+
+    config = %{"environment" => %{"VIRTUAL_ENV" => Path.dirname(bin)}}
+    assert {0, "sdk"} = run("#{bin}/mn-sdk", config)
+    assert {code, output} = run("cat #{bin}/other", config)
+    assert code != 0 and not String.contains?(output, "private")
+    # A command without a prepared environment gets neither.
+    assert {code, _} = run(program)
+    assert code != 0
+  end
+
   test "runtime credentials never reach a command, even when it asks" do
     config = %{"pass_env" => ["MN_REDIS_PASSWORD"]}
     assert {0, output} = run("env", config)

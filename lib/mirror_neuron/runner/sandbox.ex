@@ -195,22 +195,32 @@ defmodule MirrorNeuron.Runner.Sandbox do
   # Prepared environments live below the protected runtime home. A node can only
   # name one environment in that cache, never the cache or another path.
   defp runtime(python, env) do
+    home = Config.optional_string("MN_HOME", :home) || "/root/.mn"
+
     caches =
       [
         System.get_env("MN_BLUEPRINT_PYTHON_ENVS_DIR"),
-        Path.join(
-          Config.optional_string("MN_HOME", :home) || "/root/.mn",
-          "cache/blueprint-python-envs"
-        ),
-        Path.join(Config.optional_string("MN_HOME", :home) || "/root/.mn", "cache/npm")
+        Path.join(home, "cache/blueprint-python-envs"),
+        Path.join(home, "cache/npm")
       ]
       |> Enum.filter(&(is_binary(&1) and &1 != ""))
 
-    [python, env["VIRTUAL_ENV"], env["MN_PYTHON_ENV"], env["MN_NPM_MODULES"]]
-    |> Enum.filter(fn path ->
-      is_binary(path) and Enum.any?(caches, &strictly_within?(path, &1)) and File.dir?(path)
-    end)
-    |> Enum.uniq()
+    environments =
+      [python, env["VIRTUAL_ENV"], env["MN_PYTHON_ENV"], env["MN_NPM_MODULES"]]
+      |> Enum.filter(fn path ->
+        is_binary(path) and Enum.any?(caches, &strictly_within?(path, &1)) and File.dir?(path)
+      end)
+      |> Enum.uniq()
+
+    environments ++ sdk_program(environments, home)
+  end
+
+  # An environment's `bin/mn-sdk` links to the program that the installer placed
+  # in the runtime home. Only that fixed file is granted, wherever a link leads.
+  defp sdk_program([], _home), do: []
+
+  defp sdk_program(_environments, home) do
+    Enum.filter([Path.join(home, "venv/share/mn-sdk/worker/mn-sdk")], &File.regular?/1)
   end
 
   # The runtime sets these names after it reads a blueprint's environment. Check
