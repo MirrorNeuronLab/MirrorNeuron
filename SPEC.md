@@ -722,11 +722,11 @@ if its final lowered plan spans more than one node.
 
 Blueprint steps have three runners, and each one is a sandbox:
 
-| Runner | Runs | Enforced by |
-| --- | --- | --- |
-| Native | Commands on the node, including Python workers | Anthropic sandbox-runtime |
-| Wasm (`MirrorNeuron.Runner.Wasmtime`) | WASI components | Anthropic sandbox-runtime around the host process |
-| Docker (`MirrorNeuron.Runner.DockerWorker`) | Commands in the worker's image, through Podman | NVIDIA OpenShell |
+| Runner                                      | Runs                                           | Enforced by                                       |
+| ------------------------------------------- | ---------------------------------------------- | ------------------------------------------------- |
+| Native                                      | Commands on the node, including Python workers | Anthropic sandbox-runtime                         |
+| Wasm (`MirrorNeuron.Runner.Wasmtime`)       | WASI components                                | Anthropic sandbox-runtime around the host process |
+| Docker (`MirrorNeuron.Runner.DockerWorker`) | Commands in the worker's image, through Podman | NVIDIA OpenShell                                  |
 
 The SDK renders a worker's `policy` (`mn.sandbox.policy/v1`) for its runner during
 preparation and stamps the result on the node as `sandbox`. Core adds only the paths
@@ -1061,8 +1061,6 @@ reference; consumers must verify replicated run identity before reading usage.
 - Failed records and their checkpoint/bundle/artifact references outlive normal
   terminal retention until explicit deletion or data reset. Logs/delivery records
   remain bounded. Resource status exposes checkpoint count/bytes and artifact bytes.
-
-
 
 ## Durable job backup transport
 

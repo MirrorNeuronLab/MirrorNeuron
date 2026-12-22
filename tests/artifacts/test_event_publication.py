@@ -430,9 +430,7 @@ def test_private_sdk_publication_uses_committed_core_transport_after_worker_remo
         for item in bundle["files"]
         if item["committed"] == manifest["files"]["reports/report.md"]
     )
-    committed = (
-        run / ".handoff/commits" / commit / "outputs" / declaration["path"]
-    )
+    committed = run / ".handoff/commits" / commit / "outputs" / declaration["path"]
     committed.chmod(
         0o644
     )  # Only this temporary immutable fixture is deliberately corrupted.

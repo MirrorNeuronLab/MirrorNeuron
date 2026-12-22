@@ -430,11 +430,11 @@ and [CLI reference](https://github.com/MirrorNeuronLab/mn-docs/blob/HEAD/cli.md)
 
 ## Execution and reliability boundaries
 
-| Runner | Sandbox | Runs |
-| --- | --- | --- |
-| **Native** | Anthropic sandbox-runtime | Commands and Python workers on the node |
-| **Wasm** | Anthropic sandbox-runtime | WASI components, which reach services only through Core |
-| **Docker** | NVIDIA OpenShell | Commands in the worker's image, through Podman |
+| Runner     | Sandbox                   | Runs                                                    |
+| ---------- | ------------------------- | ------------------------------------------------------- |
+| **Native** | Anthropic sandbox-runtime | Commands and Python workers on the node                 |
+| **Wasm**   | Anthropic sandbox-runtime | WASI components, which reach services only through Core |
+| **Docker** | NVIDIA OpenShell          | Commands in the worker's image, through Podman          |
 
 One `policy` in a blueprint's worker describes the files, runtime services,
 microservices and hosts that the worker needs, for all runners. Without a policy a

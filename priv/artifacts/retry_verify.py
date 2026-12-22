@@ -136,11 +136,5 @@ if __name__ == "__main__":
         print(json.dumps({"ok": inspect(json.loads(Path(sys.argv[1]).read_text()))}))
     except Exception:
         # Do not expose source paths or file contents through retry diagnostics.
-        print(
-            json.dumps(
-                {
-                    "error": "Checkpoint artifacts are missing or invalid."
-                }
-            )
-        )
+        print(json.dumps({"error": "Checkpoint artifacts are missing or invalid."}))
         sys.exit(1)

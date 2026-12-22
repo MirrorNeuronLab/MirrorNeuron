@@ -80,7 +80,7 @@ contracts; this layout does not add a GPU reservation within a Job.
 | `cluster/hardware/`           | Native snapshots, GPU parsing and hardware advertisement                            | `MirrorNeuron.Cluster.Hardware`                            |
 | `model_services/`             | Service advertisement, registration, preparation commands and requests              | `MirrorNeuron.ModelServices`                               |
 | `monitor/`                    | Job/agent views, bounded projections, metrics and control actions                   | `MirrorNeuron.Monitor`                                     |
-| `runner/native/`          | Host command preparation, process ownership, streaming and uploads                  | `MirrorNeuron.Runner.Native`                            |
+| `runner/native/`              | Host command preparation, process ownership, streaming and uploads                  | `MirrorNeuron.Runner.Native`                               |
 | `runner/docker_worker/`       | Prepared OpenShell sandbox, workspace, execution and output                         | `MirrorNeuron.Runner.DockerWorker`                         |
 | `runner/wasmtime/`            | WASI command execution, payload staging and WIT host services                       | `MirrorNeuron.Runner.Wasmtime`                             |
 | `runner/sandbox.ex`           | Binds sandbox-runtime settings to Native and Wasm commands                          | `MirrorNeuron.Runner.Sandbox`                              |
