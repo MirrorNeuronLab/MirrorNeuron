@@ -9,7 +9,7 @@ defmodule MirrorNeuron.Runtime.ServiceDeliveryStatusTest do
       attempt = Agent.get_and_update(counter, &{&1 + 1, &1 + 1})
 
       if attempt <= config["failures"] do
-        {:error, %{"exit_code" => 1, "error" => "service startup failed"}}
+        {:error, %{"exit_code" => 1, "logs" => "RuntimeError: service startup failed"}}
       else
         Process.sleep(:infinity)
       end
@@ -42,7 +42,9 @@ defmodule MirrorNeuron.Runtime.ServiceDeliveryStatusTest do
     assert owner["attempt"] == 1
     assert {:ok, events} = MirrorNeuron.events(run_id)
     assert Enum.any?(events, &(&1["type"] == "dead_letter"))
-    assert Enum.any?(events, &(&1["type"] == "job_failed"))
+    assert %{"reason" => desc} = Enum.find(events, &(&1["type"] == "job_failed"))
+    assert desc =~ "Service work exhausted its delivery retry budget."
+    assert desc =~ "service startup failed"
     refute Enum.any?(events, &(&1["type"] == "job_clean_restart_scheduled"))
   end
 
@@ -90,7 +92,10 @@ defmodule MirrorNeuron.Runtime.ServiceDeliveryStatusTest do
       state = %{status: status}
 
       assert {:noreply, ^state} =
-               JobCoordinator.handle_info({:agent_delivery_exhausted, "worker", "message"}, state)
+               JobCoordinator.handle_info(
+                 {:agent_delivery_exhausted, "worker", "message", nil},
+                 state
+               )
     end
   end
 

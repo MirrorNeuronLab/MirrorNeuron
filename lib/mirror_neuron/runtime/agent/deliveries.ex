@@ -84,7 +84,7 @@ defmodule MirrorNeuron.Runtime.AgentWorker.Deliveries do
            state,
            delivery.message,
            "agent_delivery_exhausted",
-           %{"message_id" => delivery.message_id},
+           %{"message_id" => delivery.message_id, "last_error" => last_error(delivery, state)},
            "exhausted"
          ) do
       :ok ->
@@ -190,9 +190,14 @@ defmodule MirrorNeuron.Runtime.AgentWorker.Deliveries do
 
         retry_result = report_delivery_retry(delivery, reason, state)
         send(state.coordinator, {:agent_failed, state.node.node_id, reason})
-        Retries.schedule_delivery_reclaim(next_state, retry_result, delivery)
+
+        %{next_state | last_delivery_error: {delivery.message_id, ErrorEnvelope.desc(reason)}}
+        |> Retries.schedule_delivery_reclaim(retry_result, delivery)
     end
   end
+
+  defp last_error(%{message_id: id}, %{last_delivery_error: {id, error}}), do: error
+  defp last_error(_delivery, _state), do: nil
 
   defp discard_delivery(%{discard_reason: reason} = delivery, state) do
     MirrorNeuron.Runtime.CommandReceipts.fail(Map.get(delivery, :message, %{}), state, reason)

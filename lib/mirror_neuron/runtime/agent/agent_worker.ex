@@ -94,6 +94,7 @@ defmodule MirrorNeuron.Runtime.AgentWorker do
           delivery_group_ready?: false,
           next_delivery_reclaim_at_ms: 0,
           delivery_retries: %{},
+          last_delivery_error: nil,
           delivery_timer_ref: nil,
           delivery_token: nil,
           reclaim_deliveries?: reclaim_deliveries?,

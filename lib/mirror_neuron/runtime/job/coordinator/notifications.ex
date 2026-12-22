@@ -117,7 +117,8 @@ defmodule MirrorNeuron.Runtime.JobCoordinator.Notifications do
         {:workflow_step_inspected, _step_id, _token, _observations},
         %{status: status} = state
       )
-      when status != "running", do: {:noreply, state}
+      when status != "running",
+      do: {:noreply, state}
 
   def handle_info({:workflow_step_inspected, step_id, token, observations}, state) do
     {ledger, events, actions} =
@@ -219,17 +220,20 @@ defmodule MirrorNeuron.Runtime.JobCoordinator.Notifications do
     end
   end
 
-  def handle_info({:agent_delivery_exhausted, _agent_id, _message_id}, %{status: status} = state)
+  def handle_info(
+        {:agent_delivery_exhausted, _agent_id, _message_id, _last_error},
+        %{status: status} = state
+      )
       when status not in ["pending", "running"],
       do: {:noreply, state}
 
-  def handle_info({:agent_delivery_exhausted, agent_id, message_id}, state) do
+  def handle_info({:agent_delivery_exhausted, agent_id, message_id, last_error}, state) do
     if Recovery.service_auxiliary_retry_safe?(state, agent_id, %{}) do
       error =
         ErrorEnvelope.normalize(
           %{"agent_id" => agent_id, "message_id" => message_id},
           code: "runtime.service.delivery_exhausted",
-          desc: "Service work exhausted its delivery retry budget.",
+          desc: exhausted_desc(last_error),
           component: "agent_worker",
           agent_id: agent_id,
           retryable: false
@@ -362,4 +366,9 @@ defmodule MirrorNeuron.Runtime.JobCoordinator.Notifications do
   end
 
   def handle_info(:health_check, state), do: {:noreply, Health.clear_health_check_timer(state)}
+
+  defp exhausted_desc(last_error) when is_binary(last_error) and last_error != "",
+    do: "Service work exhausted its delivery retry budget. Last error: #{last_error}"
+
+  defp exhausted_desc(_last_error), do: "Service work exhausted its delivery retry budget."
 end

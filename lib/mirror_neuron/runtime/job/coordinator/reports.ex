@@ -125,10 +125,13 @@ defmodule MirrorNeuron.Runtime.JobCoordinator.Reports do
            "kind" => "agent_delivery_exhausted",
            "agent_id" => agent_id,
            "message_id" => message_id
-         },
+         } = report,
          state
        ) do
-    Notifications.handle_info({:agent_delivery_exhausted, agent_id, message_id}, state)
+    Notifications.handle_info(
+      {:agent_delivery_exhausted, agent_id, message_id, report["last_error"]},
+      state
+    )
   end
 
   defp dispatch_coordinator_report(report, _state),
