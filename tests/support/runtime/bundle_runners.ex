@@ -56,7 +56,7 @@ defmodule MirrorNeuron.RuntimeTest.ProfiledCompleteRunner do
          Jason.encode!(%{
            "complete_run" => %{
              "profile" => Map.get(config, "execution_profile"),
-             "image" => Map.get(config, "from")
+             "pool_slots" => Map.get(config, "pool_slots")
            }
          }),
        "stderr" => "",

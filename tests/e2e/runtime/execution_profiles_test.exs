@@ -22,9 +22,9 @@ defmodule MirrorNeuron.Runtime.ExecutionProfilesTest do
     assert (default_pool["capacity"] || default_pool[:capacity]) >= 1
   end
 
-  test "runs a dependency-heavy sandbox worker only when its execution profile is advertised" do
+  test "runs a dependency-heavy worker only when its execution profile is advertised" do
     profile = "opencv-video-guardian-runtime-#{System.unique_integer([:positive])}"
-    restore_profiles = put_test_profiles(%{profile => profile_config("registry.local/video:ok")})
+    restore_profiles = put_test_profiles(%{profile => profile_config()})
 
     RedisStore.persist_node_state(to_string(Node.self()), %{
       "status" => "healthy",
@@ -39,7 +39,7 @@ defmodule MirrorNeuron.Runtime.ExecutionProfilesTest do
     assert {:ok, job_id, job} = run_manifest(manifest, await: true, timeout: 5_000)
     assert job["status"] == "completed"
     assert get_in(job, ["result", "output", "profile"]) == profile
-    assert get_in(job, ["result", "output", "image"]) == "registry.local/video:ok"
+    assert get_in(job, ["result", "output", "pool_slots"]) == 1
 
     assert {:ok, agent} = RedisStore.fetch_agent(job_id, "video_guardian")
     assert get_in(agent, ["metadata", "execution_profile"]) == profile
@@ -53,7 +53,7 @@ defmodule MirrorNeuron.Runtime.ExecutionProfilesTest do
     profile = "missing-opencv-profile-#{System.unique_integer([:positive])}"
 
     restore_profiles =
-      put_test_profiles(%{profile => profile_config("registry.local/video:missing")})
+      put_test_profiles(%{profile => profile_config()})
 
     RedisStore.persist_node_state(to_string(Node.self()), %{
       "status" => "healthy",

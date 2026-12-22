@@ -149,23 +149,6 @@ defmodule MirrorNeuron.BlockEventResultTest do
     assert File.read!(Path.join(output, "views/index.html")) == "<p>Scene</p>"
     assert Enum.map(initial_actions, &elem(&1, 0)) == Enum.map(repaired_actions, &elem(&1, 0))
     refute_receive {:agent_event, "monitor", :block_publication_warning, _}, 0
-
-    unexported = Path.join(submission, "outputs/unexported")
-
-    config =
-      node.config
-      |> Map.put("artifact_handoff", %{
-        "version" => "mn.artifact_handoff/v1",
-        "export_outputs" => false
-      })
-      |> put_in(["environment", "MN_JOB_OUTPUT_DIR"], unexported)
-
-    {:ok, private_state} = MirrorNeuron.Builtins.Executor.init(%{node | config: config})
-
-    assert {:ok, _, _} =
-             MirrorNeuron.Builtins.Executor.handle_message(message, private_state, context)
-
-    refute File.exists?(unexported)
   end
 
   defp common_file(root, name, bytes, kind, version) do

@@ -1,14 +1,11 @@
 defmodule MirrorNeuron.RuntimeFixtures.Manifests do
   alias MirrorNeuron.RuntimeTest.LongSleepRunner
 
-  def profile_config(image) do
+  def profile_config do
     %{
-      "image" => image,
       "pool" => "default",
       "pool_slots" => 1,
-      "required_capabilities" => ["video-codec:h264"],
-      "reuse_shared_sandbox" => true,
-      "persistent_workspace" => true
+      "required_capabilities" => ["video-codec:h264"]
     }
   end
 
