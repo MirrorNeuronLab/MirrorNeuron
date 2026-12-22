@@ -14,7 +14,8 @@ defmodule MirrorNeuron.Runtime.JobMailbox.Storage do
 
     with true <-
            Map.keys(args) -- ~w(limit after include_acknowledged kind reply_to message_id) == [],
-         true <- is_integer(limit) and limit in 1..50 and is_integer(after_seq) and after_seq >= 0,
+         true <-
+           is_integer(limit) and limit in 1..50 and is_integer(after_seq) and after_seq >= 0,
          true <- is_boolean(acknowledged) and kind in [nil, "assignment", "result", "note"],
          true <- is_nil(reply) or is_binary(reply),
          true <-

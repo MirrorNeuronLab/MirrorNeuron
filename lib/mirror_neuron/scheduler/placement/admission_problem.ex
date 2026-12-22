@@ -40,7 +40,8 @@ defmodule MirrorNeuron.Scheduler.AdmissionProblem do
               {"gpu_count", "MN_GPU_REQUIREMENT_UNMET", 1, "devices"}
             ],
             required = demand["resources"][key] || 0,
-            held = if(key in ["cpu_cores", "memory_mb"], do: 0, else: used["resources"][key] || 0),
+            held =
+              if(key in ["cpu_cores", "memory_mb"], do: 0, else: used["resources"][key] || 0),
             available = max((node["capacity"][key] || 0) - held, 0),
             required > available do
           # A held GPU can become available after its owner finishes.

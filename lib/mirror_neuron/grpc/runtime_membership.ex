@@ -127,7 +127,8 @@ defmodule MirrorNeuron.Grpc.RuntimeMembership do
   end
 
   defp removed(%RemoveFederatedPeerResponse{node_name: name, status: status, version: 1}, name)
-       when status in ["removed", "not_found"], do: :ok
+       when status in ["removed", "not_found"],
+       do: :ok
 
   defp removed(_, _), do: {:error, :disconnect_unconfirmed}
 

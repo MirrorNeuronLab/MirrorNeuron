@@ -138,7 +138,8 @@ defmodule MirrorNeuron.Runtime.WorkflowLedger do
 
   def on_message_received(state, agent_id, message, now \\ Runtime.timestamp()) do
     with true <- State.enabled?(state),
-         step_id when is_binary(step_id) <- Messages.step_id_for_message(state, agent_id, message),
+         step_id when is_binary(step_id) <-
+           Messages.step_id_for_message(state, agent_id, message),
          step when is_map(step) <- State.get_step(state, step_id) do
       fence = Fencing.delivery_fence(step, agent_id, message)
 

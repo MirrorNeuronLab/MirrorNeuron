@@ -14,7 +14,8 @@ defmodule MirrorNeuron.Persistence.RedisStore.Blobs do
     with true <- is_binary(sha256) and sha256 != "",
          existing <- existing_blob_ref(sha256),
          blob <- merge_blob_ref(existing, ref),
-         {:ok, "OK"} <- Connection.command(["SET", Keys.key("blob", sha256), Jason.encode!(blob)]),
+         {:ok, "OK"} <-
+           Connection.command(["SET", Keys.key("blob", sha256), Jason.encode!(blob)]),
          {:ok, _count} <- Connection.command(["SADD", Keys.key("blobs"), sha256]),
          :ok <-
            Connection.expire_key(Keys.key("blob", sha256), RetentionPolicy.blob_ref_ttl_seconds()),

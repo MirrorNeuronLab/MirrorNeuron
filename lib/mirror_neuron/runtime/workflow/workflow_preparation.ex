@@ -234,7 +234,8 @@ defmodule MirrorNeuron.Runtime.WorkflowPreparation do
   end
 
   defp download_bytes(%{"phase" => "downloading", "current_bytes" => bytes})
-       when is_integer(bytes) and bytes > 0, do: bytes
+       when is_integer(bytes) and bytes > 0,
+       do: bytes
 
   defp download_bytes(_), do: 0
 

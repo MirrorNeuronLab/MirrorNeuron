@@ -16,7 +16,8 @@ defmodule MirrorNeuron.Runtime.JobMailbox.Attachment do
   # The storage binding comes from the physical run record on its owner.
   # The caller supplies neither a path nor an endpoint.
   def read_chunk(job, ref, offset, run_lookup \\ &MirrorNeuron.inspect_job/1) do
-    with true <- valid?(ref) and is_integer(offset) and offset >= 0 and offset < ref["size_bytes"],
+    with true <-
+           valid?(ref) and is_integer(offset) and offset >= 0 and offset < ref["size_bytes"],
          {:ok, record} <- run_lookup.(ref["run_id"]),
          true <- record["stable_job_id"] == job,
          %{"submission_id" => submission, "run_id" => run} <-
