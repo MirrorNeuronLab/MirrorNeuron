@@ -2,7 +2,6 @@ defmodule MirrorNeuron.Runtime.RetryArtifacts do
   @moduledoc false
   alias MirrorNeuron.Artifacts.SharedStorage
   alias MirrorNeuron.Artifacts.StagedArtifact
-  alias MirrorNeuron.Runner.OpenShellArtifactStore
 
   @verification_timeout_ms 60_000
 
@@ -13,24 +12,21 @@ defmodule MirrorNeuron.Runtime.RetryArtifacts do
         _ -> %{}
       end
 
-    case inspect_artifacts(job, ledger, manifest, [], "capture", previous) do
+    case inspect_artifacts(job, ledger, manifest, "capture", previous) do
       {:ok, result} -> result
       {:error, reason} -> %{"error" => reason}
     end
   end
 
-  def verify(job, ledger, manifest, handoff_steps, artifacts \\ %{}) do
+  def verify(job, ledger, manifest, artifacts \\ %{}) do
     if artifacts["error"] do
       {:error, "A checkpoint artifact could not be retained. Start a new run."}
     else
-      case inspect_artifacts(job, ledger, manifest, handoff_steps, "verify", artifacts) do
-        {:ok, result} -> {:ok, result["safe_handoff_steps"] || []}
-        error -> error
-      end
+      with {:ok, _} <- inspect_artifacts(job, ledger, manifest, "verify", artifacts), do: :ok
     end
   end
 
-  defp inspect_artifacts(job, ledger, manifest, handoff_steps, mode, artifacts) do
+  defp inspect_artifacts(job, ledger, manifest, mode, artifacts) do
     ledger = materialize(ledger)
     storage = manifest.metadata["mn_storage"] || %{}
 
@@ -45,7 +41,6 @@ defmodule MirrorNeuron.Runtime.RetryArtifacts do
           "run_ids" => Enum.uniq([job["run_id"] || job["job_id"], ledger["run_id"]]),
           "workflow_run_id" => ledger["run_id"],
           "workflow" => ledger,
-          "handoff_steps" => handoff_steps,
           "mode" => mode,
           "artifacts" => artifacts
         }
@@ -56,7 +51,7 @@ defmodule MirrorNeuron.Runtime.RetryArtifacts do
           Task.async(fn ->
             System.cmd(
               "python3",
-              [Path.join(OpenShellArtifactStore.helper_dir(), "retry_verify.py"), temporary],
+              [Application.app_dir(:mirror_neuron, "priv/artifacts/retry_verify.py"), temporary],
               stderr_to_stdout: true
             )
           end)
@@ -69,15 +64,15 @@ defmodule MirrorNeuron.Runtime.RetryArtifacts do
             end
 
           _ ->
-            {:error, "Checkpoint artifacts or replay receipts are missing or invalid."}
+            {:error, "Checkpoint artifacts are missing or invalid."}
         end
       after
         File.rm(temporary)
       end
     else
-      if has_file_references?(ledger) or handoff_steps != [],
+      if has_file_references?(ledger),
         do: {:error, "The retained artifact storage location is missing."},
-        else: {:ok, %{"safe_handoff_steps" => [], "inventory" => []}}
+        else: {:ok, %{"inventory" => []}}
     end
   rescue
     _ -> {:error, "Checkpoint artifacts could not be verified."}

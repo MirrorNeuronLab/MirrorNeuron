@@ -17,6 +17,6 @@ defmodule MirrorNeuron.Runner.Wasmtime do
 
   @impl true
   defdelegate stop_commands(job_id, agents),
-    to: MirrorNeuron.Runner.HostLocal.Ownership,
+    to: MirrorNeuron.Runner.Native.Ownership,
     as: :terminate_agents
 end

@@ -9,6 +9,7 @@ defmodule MirrorNeuron.Runner.DockerWorker do
   alias MirrorNeuron.Runner.DockerCommand
   alias MirrorNeuron.Runner.DockerWorker.Output
   alias MirrorNeuron.Runner.DockerWorker.Preparation
+  alias MirrorNeuron.Runner.DockerWorker.Sandbox
   alias MirrorNeuron.Runner.DockerWorker.Settings
   alias MirrorNeuron.Runner.DockerWorker.Uploads
   alias MirrorNeuron.Runner.DockerWorker.Workspace
@@ -18,14 +19,12 @@ defmodule MirrorNeuron.Runner.DockerWorker do
 
   @impl true
   def prepared_key(config, transition) when transition in [:pause, :finish],
-    do: MirrorNeuron.Sandbox.DockerJobSandbox.configured_container_name(config)
+    do: Sandbox.name(config)
 
   def prepared_key(_config, _transition), do: nil
 
   @impl true
-  defdelegate stop_prepared(config),
-    to: MirrorNeuron.Sandbox.DockerJobSandbox,
-    as: :stop_prepared_container
+  defdelegate stop_prepared(config), to: Sandbox
 
   @impl true
   def run(payload, config, opts \\ []) do
@@ -38,7 +37,7 @@ defmodule MirrorNeuron.Runner.DockerWorker do
     base_dir =
       Path.join(
         Config.string("MN_TEMP_DIR", :temp_dir),
-        "mirror_neuron_docker_worker_#{runner_name}_#{System.unique_integer([:positive])}"
+        "mn-worker-#{Base.url_encode64(:crypto.strong_rand_bytes(16), padding: false)}"
       )
 
     File.mkdir_p!(base_dir)
@@ -52,7 +51,7 @@ defmodule MirrorNeuron.Runner.DockerWorker do
            {:ok, image} <- Preparation.resolve_image(config, base_dir, opts),
            :ok <- Preparation.ensure_docker_model_runner_model(config, opts),
            {:ok, output, exit_code, command_name} <-
-             Workspace.run_worker_command(image, base_dir, config, opts) do
+             Workspace.run_worker_command(base_dir, config, opts) do
         result =
           Output.sanitize_result(%{
             "sandbox_name" => runner_name,

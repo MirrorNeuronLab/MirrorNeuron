@@ -60,25 +60,10 @@ defmodule MirrorNeuron.Runner.DockerWorker.Context do
     end
   end
 
-  # A host-network worker cannot resolve the runtime network's service names.
-  defp core_runtime_environment(config) do
-    mode = config["network_mode"] || get_in(config, ["docker", "network_mode"])
+  def allocation(config, opts),
+    do: Keyword.get(opts, :allocation) || Map.get(config, "__mirror_neuron_allocation", %{})
 
-    if mode == "host",
-      do: Map.delete(System.get_env(), "MN_RUNTIME_MODEL_CONTROL_TARGET"),
-      else: System.get_env()
-  end
-
-  def runtime_env(
-        container_workdir,
-        payloads_dir,
-        config,
-        opts,
-        bundle_root
-      ) do
-    allocation =
-      Keyword.get(opts, :allocation) || Map.get(config, "__mirror_neuron_allocation", %{})
-
+  def runtime_env(container_workdir, bundle_root, sandbox, config, opts) do
     base = %{
       "MN_INPUT_FILE" => "#{bundle_root}/mirror_neuron_input.json",
       "MN_CONTEXT_FILE" => "#{bundle_root}/mirror_neuron_context.json",
@@ -86,21 +71,22 @@ defmodule MirrorNeuron.Runner.DockerWorker.Context do
       "MN_BODY_FILE" => "#{bundle_root}/mirror_neuron_body.bin",
       "MN_WORKDIR" => container_workdir,
       "MN_BUNDLE_ROOT" => bundle_root,
-      "MN_PAYLOADS_DIR" => payloads_dir,
+      "MN_PAYLOADS_DIR" => bundle_root,
       "MN_JOB_ID" => to_string(Keyword.get(opts, :job_id, "")),
       "MN_AGENT_ID" => to_string(Keyword.get(opts, :agent_id, "")),
       "MN_AGENT_TYPE" => to_string(Keyword.get(opts, :agent_type, "")),
-      "MN_RUNTIME_DRIVER" => "docker_worker"
+      "MN_RUNTIME_DRIVER" => "docker_worker",
+      "MN_DOCKER_WORKER_CONTAINER_NAME" => sandbox["name"]
     }
 
     base
-    |> Map.merge(MirrorNeuron.ResourceSpec.allocation_env(allocation))
+    |> Map.merge(MirrorNeuron.ResourceSpec.allocation_env(allocation(config, opts)))
     |> Map.merge(Settings.extra_env(config))
     |> Map.merge(MirrorNeuron.Runner.WorkflowEnvironment.from_options(opts))
     |> Map.put("MN_EXECUTION_NODE", to_string(Node.self()))
     |> MirrorNeuron.Runner.ContextEnvironment.bind()
     |> MirrorNeuron.Runner.CoreEnvironment.docker_worker(
-      core_runtime_environment(config),
+      sandbox["services"] || %{},
       MirrorNeuron.Grpc.Tokens.auth_token()
     )
   end

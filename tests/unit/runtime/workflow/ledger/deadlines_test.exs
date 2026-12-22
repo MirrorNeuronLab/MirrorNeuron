@@ -51,7 +51,7 @@ defmodule MirrorNeuron.Runtime.WorkflowLedger.DeadlinesTest do
     assert state["steps"]["slow_llm_step"]["status"] == "failed"
   end
 
-  test "OpenShell uses the step deadline while its command output is buffered" do
+  test "a Docker worker uses the step deadline while its command output is buffered" do
     manifest = %Manifest{
       flow: %{
         "steps" => [
@@ -70,7 +70,7 @@ defmodule MirrorNeuron.Runtime.WorkflowLedger.DeadlinesTest do
         %{
           node_id: "slow_llm_step",
           config: %{
-            "runner_module" => "MirrorNeuron.Runner.OpenShell",
+            "runner_module" => "MirrorNeuron.Runner.DockerWorker",
             "beacon_timeout_ms" => 45_000
           }
         }

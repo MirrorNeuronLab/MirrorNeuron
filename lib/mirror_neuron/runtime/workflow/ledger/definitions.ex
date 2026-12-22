@@ -123,15 +123,12 @@ defmodule MirrorNeuron.Runtime.WorkflowLedger.Definitions do
         end
 
       # A runner's inherited defaults do not create a second workflow liveness
-      # contract. Docker/OpenShell relay SDK progress live; explicit workflow
+      # contract. A Docker worker relays SDK progress live; explicit workflow
       # heartbeat controls remain authoritative alongside soft inspection.
       node_beacon_timeout_ms =
-        if Map.get(node_config, "runner_module") in [
-             "MirrorNeuron.Runner.DockerWorker",
-             "MirrorNeuron.Runner.OpenShell"
-           ],
-           do: nil,
-           else: Map.get(node_config, "beacon_timeout_ms")
+        if Map.get(node_config, "runner_module") == "MirrorNeuron.Runner.DockerWorker",
+          do: nil,
+          else: Map.get(node_config, "beacon_timeout_ms")
 
       configured_beacon_timeout_ms =
         Map.get(control, "beacon_timeout_ms") || node_beacon_timeout_ms

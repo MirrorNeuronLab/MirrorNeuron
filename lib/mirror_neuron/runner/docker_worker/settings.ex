@@ -28,14 +28,6 @@ defmodule MirrorNeuron.Runner.DockerWorker.Settings do
     |> String.trim("-")
   end
 
-  def docker_bin(config) do
-    Map.get(config, "docker_bin") ||
-      get_in(config, ["docker", "bin"]) ||
-      Config.optional_string("MN_DOCKER_BIN", :docker_bin) ||
-      System.find_executable("podman") ||
-      "podman"
-  end
-
   def timeout_ms(config) do
     case Map.get(config, "timeout_seconds") do
       value when is_integer(value) and value > 0 -> value * 1000

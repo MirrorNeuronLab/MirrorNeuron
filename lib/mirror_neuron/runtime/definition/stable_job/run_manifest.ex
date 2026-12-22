@@ -7,7 +7,7 @@ defmodule MirrorNeuron.Runtime.StableJob.RunManifest do
 
   @definition_scoped_keys ~w(
     submission_id submission_path host_submission_path
-    docker_worker_container_name docker_worker_compose_service
+    docker_worker_container_name sandbox
     container_name service
     MN_STORAGE_SUBMISSION_ID MN_JOB_SHARED_STORAGE_ROOT
     MN_JOB_INPUT_DIR MN_JOB_OUTPUT_DIR MN_RUNS_ROOT

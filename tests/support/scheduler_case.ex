@@ -111,7 +111,7 @@ defmodule MirrorNeuron.SchedulerCase do
       "name" => name,
       "status" => "healthy",
       "capabilities" => ["cuda", "llm"],
-      "runtime_drivers" => ["host_local"],
+      "runtime_drivers" => ["native"],
       "hardware" => %{
         "platform" => %{"os" => "linux"},
         "cpu" => %{"logical_processors" => 16},
@@ -152,7 +152,7 @@ defmodule MirrorNeuron.SchedulerCase do
       "name" => "h100@lab",
       "status" => "healthy",
       "capabilities" => ["cuda", "nvidia", "nvidia-h100", "llm"],
-      "runtime_drivers" => ["host_local"],
+      "runtime_drivers" => ["native"],
       "hardware" => %{
         "platform" => %{"os" => "linux"},
         "cpu" => %{"logical_processors" => 32},
@@ -237,7 +237,7 @@ defmodule MirrorNeuron.SchedulerCase do
       "name" => "metal@lab",
       "status" => "healthy",
       "capabilities" => ["metal", "llm"],
-      "runtime_drivers" => ["host_local"],
+      "runtime_drivers" => ["native"],
       "hardware" => %{
         "platform" => %{"os" => "darwin"},
         "cpu" => %{"logical_processors" => 12},

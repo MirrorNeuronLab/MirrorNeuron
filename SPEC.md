@@ -58,7 +58,7 @@ SDK/common, API, CLI and desktop together to consume this contract.
 
 ## Current contracts
 
-Only current runtime contracts are supported. Admission snapshots require schema 3; older reservations and pre-policy request fingerprints are rejected without migration. Native resource cleanup uses its ownership registry. OpenShell workers use versioned artifact handoff; whole-tree `sync_shared_storage` and old runner names are unsupported. Configure the context engine with `MN_CONTEXT_ADDR`.
+Only current runtime contracts are supported. Admission snapshots require schema 3; older reservations and pre-policy request fingerprints are rejected without migration. Native resource cleanup uses its ownership registry. Old runner names, including `HostLocal` and `OpenShell`, are unsupported; refresh a saved job from its blueprint. Configure the context engine with `MN_CONTEXT_ADDR`.
 
 Backward compatibility and automatic migration of obsolete state are unsupported.
 
@@ -80,9 +80,7 @@ Workflow step limits use asynchronous inspection at their soft deadline (300
 seconds by default). Healthy SDK progress or a bounded external wait extends the
 same attempt; liveness alone does not. Lazy platform preparation is excluded
 from workflow and runner execution time, with its own bounded watchdog.
-HostLocal, Docker and OpenShell stream this evidence live. Staged-input checks
-run asynchronously and measure transfer inactivity instead of total elapsed
-copy time. Cancellation and explicit operation budgets remain enforced.
+Native, Wasm and Docker runners stream this evidence live. Cancellation and explicit operation budgets remain enforced.
 
 See [Job timeout ownership](JOB_TIMEOUTS.md) for the reviewed timeout
 boundaries, event contract, dead-step detection, recovery and deployment.
@@ -90,7 +88,7 @@ boundaries, event contract, dead-step detection, recovery and deployment.
 ## Activity-supervised workflows
 
 `workflow.execution.supervision: "activity"` uses live SDK progress and process
-heartbeats instead of an implicit batch elapsed deadline. Core requires HostLocal
+heartbeats instead of an implicit batch elapsed deadline. Core requires Native runner
 executor nodes with enabled, required agent beacons; buffered runners are rejected.
 Step and command `timeout_seconds` values use the shared soft inspection and
 inactivity contract. Explicit domain/tool/block operation budgets remain independent.
@@ -155,15 +153,12 @@ the exact owned resource identities and `reason: native_resource_cleanup_failed`
 raw native command diagnostics are excluded. Ownership records remain available
 for the existing cleanup retry path.
 
-OpenShell artifact-handoff workers preserve the stable `MN_JOB_ID` projected by
-Core, matching HostLocal workers. Artifact receipts and lease checks retain the
-physical execution identity; crossing a runner boundary does not change the
-Job identity seen by SDK handlers.
+Docker workers receive the stable `MN_JOB_ID`, like Native workers. Artifact receipts
+and lease checks retain the physical execution identity; crossing a runner boundary
+does not change the Job identity seen by SDK handlers.
 
-OpenShell shared-output downloads precede invocation workspace cleanup. With
-shared storage enabled, the command wrapper retains its directory until transfer
-succeeds; a failed transfer retains the mirror for recovery. Persistent workspaces
-retain their files while their synchronized temporary mirror is removed.
+A Docker worker's sandbox mounts its own job storage, so outputs need no transfer.
+The mount excludes other jobs and the runtime home.
 
 MirrorNeuron Core is the Elixir/OTP execution runtime for durable,
 message-driven workflows. It loads executable manifests and job bundles,
@@ -309,7 +304,7 @@ An admitted handler records its failure through the same durable outbox as a
 successful result. The ledger owns the next attempt. Redelivery of the failure
 report does not execute the failed handler a second time.
 
-HostLocal binds `MN_BUNDLE_ROOT` to its staged invocation copy and
+Native runner binds `MN_BUNDLE_ROOT` to its staged invocation copy and
 `MN_BLUEPRINT_MANIFEST_PATH` to that copy's `runtime/manifest.json`, overriding
 inherited or definition-time paths. Installed SDK handlers use this binding;
 their package location is not the blueprint location.
@@ -321,8 +316,8 @@ secret-redacted bounded output tail so Python's final exception survives long
 tracebacks. Raw stdout/result payload copies are excluded from this receipt.
 Retry events publish the same readable description and structured error.
 
-HostLocal uses the same runtime workflow-environment projection as Docker and
-OpenShell. Auxiliary messages without workflow headers receive the owning
+Native runner uses the same runtime workflow-environment projection as Docker
+runner. Auxiliary messages without workflow headers receive the owning
 physical workflow run ID from runner options. Runtime workflow values outrank
 definition-time environment values; `MN_RUN_ID` retains the execution identity.
 
@@ -456,8 +451,8 @@ retained event journal. Redis assigns sequence numbers at append time. If a
 resume cursor has expired, the observer refreshes the workflow snapshot and
 continues from the retained window.
 
-`MirrorNeuron.Runner.DockerCompose` is a native-host runner for a declared,
-payload-relative Compose source tree. Core communicates with the selected
+`MirrorNeuron.Runner.DockerCompose` hosts a blueprint's Compose microservice on the
+native node, from a declared, payload-relative Compose source tree. Core communicates with the selected
 node's SDK through prepare, status, and cleanup gRPC calls; the native service
 runs Docker only with the returned project record. It must never reuse the
 MirrorNeuron runtime Compose file or DockerWorker's generated worker project.
@@ -521,8 +516,8 @@ states are completed, failed, or cancelled. `cancelling` is a fenced,
 non-recoverable transition: durable cancellation intent revokes the old lease,
 rejects stale coordinator/agent writes, and prevents recovery, resume,
 scheduling, and drain migration until locally owned cleanup is acknowledged.
-Terminal-run clearing removes job-owned HostLocal processes, DockerWorker and
-DockerCompose projects, OpenShell sandboxes, services, staged storage, artifacts, leases,
+Terminal-run clearing removes job-owned Native processes, DockerWorker and
+Compose microservices, their sandboxes, services, staged storage, artifacts, leases,
 delivery state, and Redis records on every recorded runtime node before the run
 is reported as cleared. A durably fenced `cancelling` run is the exception:
 public state and global artifacts may be cleared while an internal cancellation
@@ -547,7 +542,7 @@ because no restart budget bounds those attempts.
 Paused workflows preserve remaining step, child-workflow, heartbeat, and retry
 time budgets. Pause cancels pending recovery work; recovery and deployment
 requests cannot start agents while paused. Pause and resume wait for interrupted
-HostLocal and DockerWorker commands to relinquish their owned processes.
+Native runner and DockerWorker commands to relinquish their owned processes.
 DockerWorker uses Python 3 in its prepared worker image to supervise a separate
 process group per invocation. Owner loss, timeout and cancellation reap that
 group and its invocation workspace; they never remove or restart the shared
@@ -567,7 +562,7 @@ replaces terminal history, and blocks while cancellation or ambiguous
 active history remains. A window end pauses rather than cancels; overlapping
 windows pause only when the last window for that job/run closes. Dispatch audit
 records retain the action, old/new run IDs, and deferred cleanup state.
-Pausing a service terminates its owned HostLocal commands and sandboxes while
+Pausing a service terminates its owned Native commands and sandboxes while
 retaining resumable workflow state. A retry-safe auxiliary service-agent
 failure reuses durable command redelivery while its healthy supervising agent
 stays alive, so unrelated effectful workflow steps are not replayed and the
@@ -725,20 +720,51 @@ if its final lowered plan spans more than one node.
 
 ## Execution and Isolation
 
-Runner policy selects host-local, Docker, or OpenShell execution according to
-the executable manifest/profile. Core stages bounded inputs, passes explicit
+Blueprint steps have three runners, and each one is a sandbox:
+
+| Runner | Runs | Enforced by |
+| --- | --- | --- |
+| Native | Commands on the node, including Python workers | Anthropic sandbox-runtime |
+| Wasm (`MirrorNeuron.Runner.Wasmtime`) | WASI components | Anthropic sandbox-runtime around the host process |
+| Docker (`MirrorNeuron.Runner.DockerWorker`) | Commands in the worker's image, through Podman | NVIDIA OpenShell |
+
+The SDK renders a worker's `policy` (`mn.sandbox.policy/v1`) for its runner during
+preparation and stamps the result on the node as `sandbox`. Core adds only the paths
+and addresses of the invocation. A Native or Wasm node without a stamp gets the
+strict default: its workspace, its job storage and Core. A node whose policy was not
+prepared, or a Docker node without a prepared sandbox, is rejected. No runner falls
+back to an unsandboxed command.
+
+`Runner.Sandbox` starts sandbox-runtime through `native/sandbox-launcher`. A worker
+cannot read the runtime home, credentials, the Podman socket, home directories or
+other invocations. Its network goes through a proxy that admits only the declared
+hosts. Core's own container cannot mount a fresh `/proc`, so these sandboxes use
+sandbox-runtime's weaker nested mode. The Wasm host process also needs Unix sockets
+for its channel to Core. On macOS and Windows the native SDK service starts Native
+and Wasm host processes and applies the same settings there.
+
+The SDK builds a Docker worker's image and creates its stopped OpenShell sandbox.
+Core starts it, runs commands with `openshell sandbox exec`, forwards the ports that
+the scheduler reserved, and stops it. The gateway serves only blueprint workers. Core
+and the runtime's service containers run on plain Podman.
+
+`MirrorNeuron.Runner.DockerCompose` is not a step runner. It hosts the Compose
+microservice that a blueprint declares, on plain Podman. Microservices are trusted
+code outside the sandboxes, and a step reaches one only if its policy names it.
+
+The executable manifest/profile selects the runner. Core stages bounded inputs, passes explicit
 environment/config, captures a structured result, registers durable artifacts,
-and cleans up only owned resources. HostLocal commands run in an owned process
+and cleans up only owned resources. Native commands run in an owned process
 group when the host supports it; cancellation, owner termination, timeout, and
 missed-beacon failure terminate that command before releasing the runner.
-HostLocal and OpenShell remove `MN_AUTH_TOKEN`, `MN_GRPC_ADMIN_TOKEN`,
+Every runner removes `MN_AUTH_TOKEN`, `MN_GRPC_ADMIN_TOKEN`,
 `MN_RUNTIME_CONTROL_TOKEN` and their `_FILE` forms from every worker's
 environment, whether inherited, set in `environment` or named in `pass_env`.
-`MN_GRPC_AUTH_TOKEN` is not affected. For HostLocal this stops accidental
-disclosure; it is not isolation. HostLocal runs trusted code as Core's own user,
-which can still read Core's process environment.
-The published Core image provides Python 3.12 for HostLocal blueprint commands.
-When a prepared `python_environment` is attached, HostLocal resolves console
+`MN_GRPC_AUTH_TOKEN` is not affected. A worker does not inherit Core's environment:
+it gets an allowlist, the runtime bindings, and what its manifest sets or names in
+`pass_env`.
+The published Core image provides Python 3.12 for Native runner blueprint commands.
+When a prepared `python_environment` is attached, Native runner resolves console
 script entrypoints from that environment's `bin` directory before the Core
 process path.
 Its build fails if `python3` does not resolve to Python 3.12. The Elixir and
@@ -749,20 +775,16 @@ Podman's short-name search configuration.
 The Core Dockerfile accepts `DEBIAN_MIRROR` for its system package repositories.
 The mirror must serve `/debian` and `/debian-security`; APT verifies the signed
 repository indexes and the build fails if any index cannot be downloaded.
-HostLocal selects Python 3.12 when preparing dependency environments, and
+Native runner selects Python 3.12 when preparing dependency environments, and
 recognizes `python`, `python3`, and `python3.12` commands and console scripts.
-HostLocal commands receive a loopback `MN_GRPC_TARGET` derived from Core's
-internal gRPC listen port so bind and externally advertised addresses are never
-mistaken for client destinations; an explicit manifest environment override
+Native commands receive an `MN_GRPC_TARGET` that names Core by host name and its
+internal gRPC listen port, because the sandbox proxies names and not loopback; an explicit manifest environment override
 remains authoritative.
 DockerWorker command environments include
 the runtime-owned `MN_EXECUTION_NODE` value for the Core node actually invoking
 the command; manifest environment cannot override that placement identity.
-OpenShell CLI subprocesses give `OPENSHELL_GATEWAY_ENDPOINT` precedence over an
-inherited `OPENSHELL_GATEWAY` selector for every sandbox lifecycle operation;
-direct-endpoint command execution uses the gRPC exec transport with closed stdin.
-OpenShell workers use versioned artifact handoff for durable input/output transfer.
-The `sync_shared_storage` option is rejected before execution.
+Core uses only the gateway that the SDK manages on its node, and ignores inherited
+OpenShell settings. OpenShell commands run with closed stdin.
 
 Isolation and network policies are least privilege. Blueprint-specific binaries,
 packages, domains, ports, and private IP allowances remain in blueprint/runtime
@@ -837,8 +859,7 @@ The separate gateway image built from `Dockerfile.litellm` pins LiteLLM 1.108.4
 and tests the upstream streaming usage normalization. An authenticated proxy
 can enable context-window escalation in a LiteLLM complexity-router entry.
 
-OpenShell relays structured SDK activity live for both artifact-handoff and legacy
-workers. Explicit workflow heartbeat controls remain authoritative. The step
+Every runner relays structured SDK activity live. Explicit workflow heartbeat controls remain authoritative. The step
 timeout triggers asynchronous inspection for both fixed and child tasks;
 command progress and preparation use the same execution-clock contract.
 
@@ -951,7 +972,7 @@ blueprint audit files are not deleted. This capability is not yet a completed
 legacy cutover: blueprint migration, remote-node/restart gates, retention cleanup
 notifications and coordinated draining remain required before release.
 
-## OpenShell artifact handoff v1
+## Native event executors
 
 Native event executors declare `block_event.version = mn.block_events/v1` with
 finite output ports and observation types. The runner environment advertises the
@@ -961,16 +982,14 @@ bounded emissions and optional isolated transport evidence. Core rejects unknown
 ports/types, route/completion fields, oversized envelopes and stale transitions
 before returning state/actions. Same-next replay is admitted with stable emission
 idempotency keys. Ordinary default output routing is suppressed only for declared
-event executors; Core retains logical-step completion. OpenShell transactions use
-the physical message identity and include prior state in verified input admission.
+event executors; Core retains logical-step completion.
 Unversioned state requires a fresh run. The matching SDK/blocks event API is dev27.
 
 Dev32-matched event workers require
 `MN_BLOCK_EVENT_PUBLICATION_PROTOCOL=mn.published_files/v1`, supplied by Core
 before execution. They may expose a verified publication manifest under
 `publication`. Only after state/port/observation acceptance does the executor
-deliver its files. Common references resolve from the trusted physical run;
-isolated references resolve through the committed handoff graph. All receipts
+deliver its files. References resolve from the trusted physical run. All receipts
 and referenced bytes verify before any public name is replaced. Verification
 captures bounded immutable bytes so later source changes cannot alter the copy.
 The inventory permits at most 10,000 references / 64 MiB, within the existing
@@ -983,8 +1002,7 @@ permissions survive delivery; undeclared modes are private (0600), and the
 stronger private policy wins for duplicate references. Required copy errors
 remain retryable and preserve prior state. Optional copy errors produce Core
 `block_publication_warning` events; invalid policies, unsafe paths and corrupt
-files reject, even for optional files. Logical run files are always restored;
-isolated configured-folder exports still require `artifact_handoff.export_outputs=true`.
+files reject, even for optional files. Logical run files are always restored.
 Optional warnings use Core telemetry outside the ordered durable action list,
 so repaired delivery cannot renumber business events or completion actions.
 Same-next replay repairs delivery without
@@ -992,79 +1010,9 @@ redispatching the SDK hook. A stale transition cannot publish. Individual file
 replacement is atomic; the receipt is the complete-inventory barrier, not a
 filesystem transaction across public filenames.
 
-OpenShell selection remains per worker. Stock SDK block and auxiliary handlers require this
-handoff; Core and SDK validation reject missing/conflicting modes before effects.
-Core admits `mn.committed_json/v1` and `mn.committed_bytes/v1` inputs only from
-the current physical run directory, verifies their complete referenced graph,
-and promotes immutable copies into the private handoff input index. Traversal,
-symlinks, identity conflicts and input count/byte quota violations fail closed.
-`MN_RUN_DIR` and related paths always identify private sandbox storage.
-`MN_BUNDLE_ROOT` is the private invocation workspace and
-`MN_BLUEPRINT_MANIFEST_PATH` is its SDK-staged `runtime/manifest.json`;
-inherited owner or image paths cannot replace these bindings. Canonical stock
-workers resolve their exact compiled instances through that descriptor.
-SDK `mn.block_handoff/v1` inventories expose every output file as an ordinary
-handoff declaration while retaining original common reference identities for
-SDK/domain consumers. Their outputs use the existing seal/transfer/receipt
-transaction. Core does not import blueprint hooks or execute domain code while
-admitting artifacts. HostLocal and Docker worker choices remain unchanged.
-
-The run’s private `.handoff` store holds execution transactions and sealed
-artifacts for replay on the shared runtime. Host delivery receipts enumerate
-the materialized run files and declared exports. They exclude the private
-transport store.
-
-Private `MN_JOB_OUTPUT_DIR` points to `local/job-outputs`; it is distinct from
-`MN_ARTIFACT_OUTPUT_DIR`, whose contents must all have declared handoff references.
-Matching SDK dev31 publication turns logical output manifests into current
-attempt/producer references under `exports`. Owner delivery remains an explicit
-`artifact_handoff.export_outputs: true` policy. Successful receipt replay repairs
-missing exported files after sandbox cleanup, without redispatching work.
-`optional_exports` may name only unique declared export names (at most 10,000).
-All references and paths verify before copying. Optional copy `OSError`s produce
-`export_warnings`; required copy failures, bad policies, corrupt bytes and path
-escapes remain failures. Temporary export files are removed on failure. The
-`artifact_handoff.export_outputs` setting accepts only a boolean when present.
-
-`artifact_handoff.version = "mn.artifact_handoff/v1"` selects an immutable
-artifact protocol. The retired `sync_shared_storage` option is rejected; no error
-falls back to whole-tree synchronization. Optional positive quotas are
-`max_bytes` (default 64 MB), `max_files` (256), and `max_result_bytes` (1 MB).
-`export_outputs=true` materializes the successful structured result's `exports`
-map from committed references into the submission's configured output folder.
-
-The runtime supplies the actual workflow run ID, logical step plus executor
-instance, runtime attempt, owner identity and lease epoch. Core validates its
-job lease before dispatch/publication and the owner store serializes publication
-with a monotonic transaction fence. Identity or content conflicts fail closed.
-Execution-start is synchronized before dispatch. Worker exit and bounded,
-secret-redacted diagnostics are persisted independently of file transfer. Each
-attempt has a distinct writable workspace. Cached inputs are job-scoped,
-verified by size/hash, and copied into the attempt; sandbox recreation naturally
-starts with an empty cache.
-
-A worker declares files using SDK artifact references. The sandbox wrapper seals
-all declared outputs and upstream result references after exit; the owner rejects
-missing files, links, special files, unsafe paths, invalid producer identity,
-quota excess, and hash/size discrepancies. Downloads are private staging files.
-Only verified files enter a synchronized immutable directory; the receipt is
-published atomically with that directory. Identical replay succeeds and a
-conflicting receipt fails. Completion is emitted only after this receipt exists.
-A transfer retry uses the recorded execution outcome, not another dispatch.
-
-Artifact transaction receipts are a narrow exception to the prohibition on
-recovering agent checkpoints from local disk: they recover the already completed
-artifact publication, not agent memory or workflow coordination. Redis retains
-workflow ownership and completion authority. On restart, maintenance reconciles
-receipts against journals; executor replay returns the recorded result.
-Uncertain dispatches without a trustworthy completion record are `unknown_blocked`
-and require an explicit new run. Cleanup runs only after commit; failure leaves
-a durable warning and is retried independently. The guarantee is owner-node
-storage durability, without requiring another node's availability.
-
-Deterministic acceptance coverage: `tests/e2e/runner/open_shell/handoff/`
-uses the actual runner and both blueprint bindings; `tests/handoff/test_store.py`
-exercises crash publication, fencing, conflicts, corruption, quotas and replication.
+Sandboxed workers read committed inputs and write results directly in their job's
+mounted storage. The former `artifact_handoff` transfer of the OpenShell runner is
+gone. Core still reads its receipts when an operator retries a run that has them.
 
 Child workflow start, plan-commit and round-complete events publish bounded
 `topology_delta` step/edge metadata for the newly active planner or task DAG.
@@ -1114,12 +1062,7 @@ reference; consumers must verify replicated run identity before reading usage.
   terminal retention until explicit deletion or data reset. Logs/delivery records
   remain bounded. Resource status exposes checkpoint count/bytes and artifact bytes.
 
-OpenShell receipt replay uses the `mn.logical_request/v1:` request digest contract.
-Matching Core-injected attempt/delivery/deadline fields are excluded from that
-logical digest; user-supplied values and executable commands remain bound.
-Older handoff receipts without this logical replay contract cannot authorize
-checkpoint retry. Successful recovery retains its failed-attempt recovery records
-until explicit deletion/reset, including when the latest attempt is completed.
+
 
 ## Durable job backup transport
 
@@ -1142,7 +1085,7 @@ content to 128 GiB; path, symlink, duplicate, inventory and checksum failures re
 restore. Earlier internal `mn.backup.v2` snapshots are not accepted by these RPCs.
 Upgrade the generated SDK bindings and API/CLI adapters with Core.
 
-HostLocal wheel capture and platform inspection use the existing native
+Native runner wheel capture and platform inspection use the existing native
 `PrepareRuntimeModel` transport with `purpose=job_backup`. Core forwards these
 Python requests without selecting a default model; the native SDK/CLI owns
 execution-platform wheel builds and fresh offline virtual environments.
@@ -1288,8 +1231,8 @@ before another grant, with no truncation or hidden reset. These are action units
 not monetary billing or a provider retry mechanism. Native model/tool effect
 journals, leases and Core delivery remain responsible for dispatch safety.
 SDK/blocks dev30 and this Core protocol must be rolled out together. Current
-verification uses offline owner transitions, synthetic transports and fake
-OpenShell sandboxes; it does not authorize a live deployment.
+verification uses offline owner transitions and synthetic transports; it does not
+authorize a live deployment.
 
 The public workflow definition preserves the bounded, SDK-compiled
 `workflow.service_lifecycle` contract (`mn.service.workflow.v1`), containing
@@ -1396,9 +1339,9 @@ Runner credential redaction matches credential names ending in `TOKEN`, `SECRET`
 `KEY`, `COOKIE`, `PASSWORD` or `PASSWD`. Capability flags and token budgets are
 configuration, so their values must not replace ordinary worker output bytes.
 
-Core controls sibling Podman containers with the remote CLI and a mounted Podman API socket. Existing DockerWorker and DockerCompose manifest identifiers select these executors.
+Core controls sibling Podman containers with the remote CLI and a mounted Podman API socket. The DockerWorker and DockerCompose manifest identifiers select these executors.
 
-`MirrorNeuron.Runner` dispatches native (HostLocal), DockerWorker, OpenShell and DockerCompose invocations under the same Run admission fence. Each adapter owns its command supervision and translates pause, finish and retirement into operations on its prepared resources. A Compose project is identified by its recorded owner and project name. A batch pause retains the Run reservation. A service pause stops its active workers and keeps inference services declared with `config.compose.model_service: true` on the reserved node. Resume reuses the model. Finish and retirement tear down the owned project. An interrupted stop remains retryable, and terminal cleanup releases model residency only after the owned work stops.
+`MirrorNeuron.Runner` dispatches Native, Wasmtime, DockerWorker and DockerCompose invocations under the same Run admission fence. Each adapter owns its command supervision and translates pause, finish and retirement into operations on its prepared resources. A Compose project is identified by its recorded owner and project name. A batch pause retains the Run reservation. A service pause stops its active workers and keeps inference services declared with `config.compose.model_service: true` on the reserved node. Resume reuses the model. Finish and retirement tear down the owned project. An interrupted stop remains retryable, and terminal cleanup releases model residency only after the owned work stops.
 
 A workflow retry enters through the delivery recorded by the ledger. During
 backoff and after that delivery is queued, a late message from the old attempt
@@ -1468,16 +1411,14 @@ the admission race guard and records a failed receipt if the run has started.
 Service readiness failures produce a terminal control receipt.
 
 Runner adapters expose `control_profile/1`: `restart_after_stop` and `readiness`.
-HostLocal and DockerWorker recognize the shared SDK `monitored_service` entrypoint
+Native runner and DockerWorker recognize the shared SDK `monitored_service` entrypoint
 and permit its one-use resume token after proven cleanup. DockerCompose supplies
 the same readiness contract natively. An SDK block worker can declare
 `resume_from_checkpoint: true` when its handler reconciles prior effects from
 durable receipts. Core also requires `idempotent: true` and the existing recovery
 safety checks. It re-enters that invocation only after confirmed pause cleanup,
 using the same delivery identity. Ordinary batch invocations retain their
-existing uncertain-effect protection. OpenShell's durable artifact handoff does
-not promise replay of an unknown remote invocation; its adapter retains that
-protection instead of silently launching duplicate work. No blueprint identity
+existing uncertain-effect protection. No blueprint identity
 participates in control selection.
 
 Deploy matching Core and SDK/native/MCP components on ingress and execution

@@ -182,7 +182,7 @@ defmodule MirrorNeuron.ResourceTest do
     assert hd(draining["devices"])["gpu_type"] == "nvidia-cuda-12.4"
     assert hd(draining["devices"])["api_version"] == "12.4"
     assert hd(draining["devices"])["memory_total_mb"] == 12_288
-    assert "host_local" in draining["runtime_drivers"]
+    assert "native" in draining["runtime_drivers"]
 
     federated = Enum.at(report["nodes"], 1)
     assert federated["cpu_load_average_1m"] == nil

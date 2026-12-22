@@ -10,7 +10,7 @@ defmodule MirrorNeuron.Runtime.WorkflowLedger.AttemptsTest do
 
     reason = %{
       "exit_code" => 1,
-      "runner" => "host_local",
+      "runner" => "native",
       "attempts" => 1,
       "logs" =>
         String.duplicate("stack frame\n", 600) <>

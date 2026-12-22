@@ -206,7 +206,7 @@ defmodule MirrorNeuron.WorkflowInvocationTest do
 
   defp worker_config(output_type) do
     %{
-      "runner_module" => MirrorNeuron.Runner.HostLocal,
+      "runner_module" => MirrorNeuron.Runner.Native,
       "workflow_complete_step" => false,
       "output_message_type" => output_type,
       "command" => [
@@ -335,7 +335,7 @@ defmodule MirrorNeuron.WorkflowInvocationTest do
               node
               | "agent_type" => "executor",
                 "config" => %{
-                  "runner_module" => MirrorNeuron.Runner.HostLocal,
+                  "runner_module" => MirrorNeuron.Runner.Native,
                   "workflow_complete_step" => false,
                   "output_message_type" => "five_worked",
                   "command" => [

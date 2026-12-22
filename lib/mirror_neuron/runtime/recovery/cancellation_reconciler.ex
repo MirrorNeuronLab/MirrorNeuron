@@ -92,7 +92,7 @@ defmodule MirrorNeuron.Runtime.CancellationReconciler do
     try do
       # Native Docker resources are independent of the sandbox registry. In
       # particular, after a Core restart there may be no
-      # HostLocal process to terminate, but persisted DockerWorker containers
+      # Native process to terminate, but persisted DockerWorker containers
       # and DockerCompose projects must still be brought down.
       with :ok <- stop_local_job(job_id),
            :ok <- Runner.stop_commands(job_id, :all),

@@ -119,7 +119,7 @@ defmodule MirrorNeuron.Runtime.WorkflowActivityTest do
     host = %{
       agent_type: "executor",
       config: %{
-        "runner_module" => "MirrorNeuron.Runner.HostLocal",
+        "runner_module" => "MirrorNeuron.Runner.Native",
         "beacon_enabled" => true,
         "agent_beacon_required" => true
       }

@@ -5,32 +5,11 @@ defmodule MirrorNeuron.Execution.Profile do
 
   @active_statuses ["healthy", "joining"]
   @profile_keys ["execution_profile", "profile"]
-  @openshell_keys [
-    "from",
-    "image",
-    "custom_openshell_image",
-    "pool",
-    "pool_slots",
-    "slots",
-    "gpu",
-    "policy",
-    "providers",
-    "remote",
-    "ssh_key",
-    "no_auto_providers",
-    "reuse_shared_sandbox",
-    "persistent_workspace",
-    "cleanup_remote_dir",
-    "sandbox_upload_path",
-    "sync_shared_storage",
-    "shared_workspace_safe",
-    "warmup_command",
-    "warmup_timeout_ms",
-    "max_concurrency",
-    "video_codecs",
-    "required_capabilities"
-  ]
-  @profile_local_cli_path_keys ["policy", "ssh_key"]
+  # A profile owns these settings, so a manifest can't choose its own.
+  @profile_owned_keys ~w(
+    pool pool_slots slots gpu max_concurrency video_codecs required_capabilities
+    warmup_command warmup_timeout_ms
+  )
 
   def apply_to_config(config) when is_map(config) do
     case profile_name(config) do
@@ -150,41 +129,11 @@ defmodule MirrorNeuron.Execution.Profile do
   end
 
   defp config_from_profile(profile) do
-    openshell =
-      profile
-      |> Map.take(@openshell_keys)
-      |> normalize_openshell_aliases()
-
-    profile
-    |> Map.get("openshell", %{})
-    |> stringify_map()
-    |> normalize_openshell_aliases()
-    |> Map.merge(openshell)
-    |> resolve_profile_local_cli_paths()
+    profile |> Map.take(@profile_owned_keys) |> maybe_promote("slots", "pool_slots")
   end
 
   defp manifest_config_for_profile(config) do
-    config
-    |> stringify_map()
-    |> Map.drop(@openshell_keys)
-  end
-
-  defp resolve_profile_local_cli_paths(config) do
-    Enum.reduce(@profile_local_cli_path_keys, config, fn key, acc ->
-      case Map.get(acc, key) do
-        value when is_binary(value) and value != "" ->
-          Map.put(acc, key, Path.expand(value))
-
-        _other ->
-          acc
-      end
-    end)
-  end
-
-  defp normalize_openshell_aliases(config) do
-    config
-    |> maybe_promote("image", "from")
-    |> maybe_promote("slots", "pool_slots")
+    config |> stringify_map() |> Map.drop(@profile_owned_keys)
   end
 
   defp maybe_promote(config, from_key, to_key) do
@@ -262,9 +211,7 @@ defmodule MirrorNeuron.Execution.Profile do
   end
 
   defp warmup_command?(profile) do
-    command =
-      Map.get(profile, "warmup_command") || get_in(profile, ["openshell", "warmup_command"])
-
+    command = Map.get(profile, "warmup_command")
     is_binary(command) and String.trim(command) != ""
   end
 

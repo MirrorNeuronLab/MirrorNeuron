@@ -209,7 +209,7 @@ defmodule MirrorNeuron.Runtime.RunnerResources do
       resources when is_list(resources) ->
         Enum.filter(resources, fn descriptor ->
           is_map(descriptor) and
-            detail(descriptor, "kind") in ["docker_worker", "docker_compose", "openshell"] and
+            detail(descriptor, "kind") in ["docker_worker", "docker_compose"] and
             is_binary(detail(descriptor, "external_id")) and
             detail(descriptor, "external_id") != ""
         end)

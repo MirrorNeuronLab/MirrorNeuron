@@ -31,7 +31,7 @@ defmodule MirrorNeuron.ResourceSpecTest do
         "volumes" => [
           %{"name" => "models", "source" => "/srv/models", "target" => "/models", "mode" => "ro"}
         ],
-        "runtime_driver" => "openshell"
+        "runtime_driver" => "docker_worker"
       })
 
     assert spec["resources"] == %{
@@ -46,7 +46,7 @@ defmodule MirrorNeuron.ResourceSpecTest do
 
     assert [%{"label" => "api", "port" => 8080, "protocol" => "tcp"}] = spec["ports"]
     assert [%{"name" => "models", "source" => "/srv/models"}] = spec["volumes"]
-    assert spec["runtime_driver"] == "openshell"
+    assert spec["runtime_driver"] == "docker_worker"
   end
 
   test "normalizes node devices from CUDA and Metal inventories" do

@@ -17,12 +17,12 @@ defmodule MirrorNeuron.Runtime.WorkflowActivity do
             node.agent_type in ["executor", :executor],
             config = node.config || %{},
             config["runner_module"] not in [
-              "MirrorNeuron.Runner.HostLocal",
+              "MirrorNeuron.Runner.Native",
               "MirrorNeuron.Runner.Wasmtime"
             ] or
               config["beacon_enabled"] != true or config["agent_beacon_required"] != true,
             do:
-              "activity supervision requires HostLocal or Wasmtime workers with required live agent beacons"
+              "activity supervision requires Native or Wasmtime workers with required live agent beacons"
 
       _ ->
         ["workflow.execution.supervision must be activity when supplied"]

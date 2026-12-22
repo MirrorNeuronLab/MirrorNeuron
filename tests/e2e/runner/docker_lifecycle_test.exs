@@ -1,66 +1,132 @@
 defmodule MirrorNeuron.Runner.DockerLifecycleTest do
+  @moduledoc """
+  Runs against a sandbox that the SDK prepared. `MN_TEST_DOCKER_WORKER` names a
+  JSON file with the configuration of its step.
+  """
   use ExUnit.Case, async: false
 
+  alias MirrorNeuron.Runner.DockerCommand
   alias MirrorNeuron.Runner.DockerWorker
-  alias MirrorNeuron.Sandbox.DockerJobSandbox
+  alias MirrorNeuron.Runner.DockerWorker.Sandbox
 
-  @moduletag skip: System.get_env("MN_TEST_DOCKER_LIFECYCLE") != "1"
+  @config System.get_env("MN_TEST_DOCKER_WORKER")
+  @moduletag skip: is_nil(@config)
 
   setup_all do
-    container = "mn-lifecycle-test-#{System.unique_integer([:positive])}"
-    image = System.get_env("MN_TEST_DOCKER_IMAGE", "docker.io/library/python:3.12-slim")
-
-    {_, 0} =
-      System.cmd("podman", [
-        "run",
-        "-d",
-        "--name",
-        container,
-        "--entrypoint",
-        "sleep",
-        image,
-        "infinity"
-      ])
-
-    on_exit(fn -> System.cmd("podman", ["rm", "-f", container]) end)
-    {:ok, container: container, image: image}
+    config = @config |> File.read!() |> Jason.decode!()
+    {:ok, sandbox} = Sandbox.ensure("lifecycle", config)
+    on_exit(fn -> :ok = Sandbox.stop_prepared(config) end)
+    {:ok, config: config, sandbox: sandbox}
   end
 
-  test "owner death reaps its process tree and leaves another run and the container alive",
+  test "owner death reaps its process tree and leaves another run and the sandbox alive",
        context do
     {owner, job, pids} = start_command(context, "owner")
     {other_owner, other_job, other_pids} = start_command(context, "other")
 
     Process.exit(owner, :kill)
-    assert :ok = DockerJobSandbox.cleanup_job_local(job)
+    assert :ok = DockerCommand.terminate_job(job)
     assert_processes_stopped(context, pids)
     assert processes_alive?(context, other_pids)
 
     Process.exit(other_owner, :kill)
-    assert :ok = DockerJobSandbox.cleanup_job_local(other_job)
+    assert :ok = DockerCommand.terminate_job(other_job)
     assert_processes_stopped(context, other_pids)
-    assert_container_usable(context)
+    assert_sandbox_usable(context)
   end
 
-  test "timeout reaps descendants without deleting the prepared container", context do
+  test "timeout reaps descendants without deleting the prepared sandbox", context do
     {owner, _job, pids} = start_command(context, "timeout", 1)
 
     assert_receive {:result, ^owner, {:error, %{"error" => "docker worker command timed out"}}},
                    10_000
 
     assert_processes_stopped(context, pids)
-    assert_container_usable(context)
+    assert_sandbox_usable(context)
   end
 
-  test "job cleanup waits for in-flight Podman commands to stop", context do
+  test "job cleanup waits for in-flight commands to stop", context do
     {owner, job, pids} = start_command(context, "cancel")
-    assert :ok = DockerJobSandbox.cleanup_job_local(job)
+    assert :ok = DockerCommand.terminate_job(job)
 
     assert_receive {:result, ^owner, {:error, %{"error" => "docker worker command interrupted"}}},
                    10_000
 
     assert_processes_stopped(context, pids)
-    assert_container_usable(context)
+    assert_sandbox_usable(context)
+  end
+
+  test "the policy holds and declared storage is shared with Core", context do
+    [run | _] = context.sandbox["storage"]["write"]
+
+    script = """
+    import json, os, pathlib, socket, sys
+    def closed(action):
+        try:
+            action()
+        except OSError:
+            return True
+        return False
+    def connect(host, port):
+        socket.create_connection((host, port), 5).close()
+    print(json.dumps({
+        'uid': os.getuid(),
+        'home': os.environ['HOME'],
+        'system': closed(lambda: open('/etc/written', 'w')),
+        'image_root': closed(lambda: open('/root/written', 'w')),
+        'public_site': closed(lambda: connect('1.1.1.1', 443)),
+        'redis': closed(lambda: connect('host.openshell.internal', 6379)),
+        'token': os.environ['MN_GRPC_AUTH_TOKEN'] != '',
+    }))
+    pathlib.Path(sys.argv[1], 'from-worker').write_text(pathlib.Path(sys.argv[1], 'from-core').read_text())
+    """
+
+    File.mkdir_p!(Path.join(run, "private"))
+    File.write!(Path.join(run, "from-core"), "shared")
+    config = Map.put(context.config, "command", ["python3", "-c", script, run])
+    System.put_env("MN_GRPC_AUTH_TOKEN", "test-credential")
+    assert {:ok, result} = DockerWorker.run(%{}, config, job_id: "policy", agent_id: "policy")
+
+    assert Jason.decode!(result["stdout"]) == %{
+             "uid" => 1000,
+             "home" => "/mn/job",
+             "system" => true,
+             "image_root" => true,
+             "public_site" => true,
+             "redis" => true,
+             "token" => true
+           }
+
+    assert File.read!(Path.join(run, "from-worker")) == "shared"
+    File.rm!(Path.join(run, "from-worker"))
+  end
+
+  test "a reserved port reaches a server in the sandbox while the command runs", context do
+    script = """
+    import http.server, os
+    server = http.server.HTTPServer(('127.0.0.1', int(os.environ['MN_PORT_WEB_UI'])), http.server.SimpleHTTPRequestHandler)
+    print('__MN_EVENT__{"type": "listening", "payload": {}}', flush=True)
+    server.handle_request()
+    """
+
+    test = self()
+    config = Map.put(context.config, "command", ["python3", "-c", script])
+
+    run =
+      Task.async(fn ->
+        DockerWorker.run(%{}, config,
+          job_id: "page",
+          agent_id: "page",
+          allocation: %{"ports" => [%{"label" => "web_ui", "port" => 61_049}]},
+          event_callback: fn type, _ -> send(test, type) end
+        )
+      end)
+
+    assert_receive "listening", 20_000
+    {:ok, socket} = :gen_tcp.connect(~c"127.0.0.1", 61_049, [:binary, active: false])
+    :ok = :gen_tcp.send(socket, "GET / HTTP/1.0\r\n\r\n")
+    assert {:ok, "HTTP/1.0 200" <> _} = :gen_tcp.recv(socket, 0, 10_000)
+    assert {:ok, _} = Task.await(run, 20_000)
   end
 
   defp start_command(context, label, timeout \\ 60) do
@@ -79,12 +145,10 @@ defmodule MirrorNeuron.Runner.DockerLifecycleTest do
         result =
           DockerWorker.run(
             %{},
-            %{
-              "image" => context.image,
-              "docker_worker_container_name" => context.container,
+            Map.merge(context.config, %{
               "command" => ["python3", "-c", script],
               "timeout_seconds" => timeout
-            },
+            }),
             job_id: job,
             agent_id: label,
             event_callback: fn type, payload ->
@@ -97,7 +161,7 @@ defmodule MirrorNeuron.Runner.DockerLifecycleTest do
 
     on_exit(fn ->
       if Process.alive?(owner), do: Process.exit(owner, :kill)
-      DockerJobSandbox.cleanup_job_local(job)
+      DockerCommand.terminate_job(job)
     end)
 
     assert_receive {:event, ^job, "test_process_started", %{"pids" => pids}}, 10_000
@@ -121,20 +185,12 @@ defmodule MirrorNeuron.Runner.DockerLifecycleTest do
     sys.exit(0 if any(alive) else 1)
     """
 
-    {_, code} =
-      System.cmd("podman", [
-        "exec",
-        context.container,
-        "python3",
-        "-c",
-        script | Enum.map(pids, &to_string/1)
-      ])
-
-    code == 0
+    command = ["python3", "-c", script | Enum.map(pids, &to_string/1)]
+    match?({:ok, _}, Sandbox.exec(context.sandbox, command))
   end
 
-  defp assert_container_usable(context) do
-    assert {"resumed\n", 0} =
-             System.cmd("podman", ["exec", context.container, "python3", "-c", "print('resumed')"])
+  defp assert_sandbox_usable(context) do
+    assert {:ok, output} = Sandbox.exec(context.sandbox, ["python3", "-c", "print('resumed')"])
+    assert output =~ "resumed"
   end
 end

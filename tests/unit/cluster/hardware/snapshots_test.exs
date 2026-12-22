@@ -59,9 +59,9 @@ defmodule MirrorNeuron.Cluster.Hardware.SnapshotsTest do
     assert is_binary(executable)
     System.put_env("MN_WASMTIME_BIN", executable)
     System.put_env("MN_WASMTIME_HOST_BIN", executable)
-    System.put_env("MN_NODE_HARDWARE_JSON", ~s({"runtime_drivers":["host_local"]}))
+    System.put_env("MN_NODE_HARDWARE_JSON", ~s({"runtime_drivers":["native"]}))
     Hardware.clear_snapshot()
-    assert Hardware.info().runtime_drivers == ["host_local", "wasmtime"]
+    assert Hardware.info().runtime_drivers == ["native", "wasmtime"]
 
     Hardware.update_snapshot(%{"runtime_drivers" => ["docker_worker"]})
     assert Hardware.info().runtime_drivers == ["docker_worker", "wasmtime"]

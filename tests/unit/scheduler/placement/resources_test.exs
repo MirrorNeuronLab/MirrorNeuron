@@ -269,7 +269,7 @@ defmodule MirrorNeuron.Scheduler.Placement.ResourcesTest do
             "agent_type" => "executor",
             "role" => "root",
             "resources" => %{
-              "runtime_driver" => "openshell",
+              "runtime_driver" => "docker_worker",
               "volumes" => [
                 %{
                   "name" => "models",
@@ -289,10 +289,10 @@ defmodule MirrorNeuron.Scheduler.Placement.ResourcesTest do
     assert {:ok, plan} =
              Scheduler.plan(manifest,
                nodes: [
-                 Map.put(large_node(), "runtime_drivers", ["host_local"]),
+                 Map.put(large_node(), "runtime_drivers", ["native"]),
                  large_node()
-                 |> Map.put("name", "openshell@lab")
-                 |> Map.put("runtime_drivers", ["host_local", "openshell"])
+                 |> Map.put("name", "docker@lab")
+                 |> Map.put("runtime_drivers", ["native", "docker_worker"])
                  |> Map.put("host_paths", ["/srv"])
                ],
                jobs: []
@@ -300,9 +300,9 @@ defmodule MirrorNeuron.Scheduler.Placement.ResourcesTest do
 
     assert [
              %{
-               "node" => "openshell@lab",
+               "node" => "docker@lab",
                "allocations" => %{
-                 "runtime_driver" => "openshell",
+                 "runtime_driver" => "docker_worker",
                  "volumes" => [%{"name" => "models", "source" => "/srv/models"}]
                }
              }
@@ -333,10 +333,10 @@ defmodule MirrorNeuron.Scheduler.Placement.ResourcesTest do
     assert {:ok, plan} =
              Scheduler.plan(manifest,
                nodes: [
-                 Map.put(large_node(), "runtime_drivers", ["host_local"]),
+                 Map.put(large_node(), "runtime_drivers", ["native"]),
                  large_node()
                  |> Map.put("name", "docker@lab")
-                 |> Map.put("runtime_drivers", ["host_local", "docker_worker"])
+                 |> Map.put("runtime_drivers", ["native", "docker_worker"])
                ],
                jobs: []
              )

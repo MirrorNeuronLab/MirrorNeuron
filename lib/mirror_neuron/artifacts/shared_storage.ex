@@ -185,7 +185,7 @@ defmodule MirrorNeuron.Artifacts.SharedStorage do
             "python3",
             [
               Path.join(
-                MirrorNeuron.Runner.OpenShellArtifactStore.helper_dir(),
+                Application.app_dir(:mirror_neuron, "priv/artifacts"),
                 "completion_fence.py"
               ),
               temporary

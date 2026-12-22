@@ -112,26 +112,30 @@ defmodule MirrorNeuron.Cluster.Hardware.Advertisement do
       |> Config.list(:node_runtime_drivers)
       |> Enum.map(&String.downcase/1)
 
-    drivers =
-      ["host_local"] ++
-        configured ++ openshell_driver() ++ docker_worker_driver()
+    drivers = ["native"] ++ configured ++ docker_worker_driver()
 
     drivers
+    |> reject_disabled()
     |> Enum.reject(&(&1 == ""))
     |> Enum.uniq()
   end
 
   # Wasmtime executes inside Core. The native SDK can only attest host drivers.
   def with_executor_drivers(drivers) do
-    excluded =
-      if System.get_env("MN_OPENSHELL_MODE") == "disabled",
-        do: ["wasmtime", "openshell"],
-        else: ["wasmtime"]
-
     host =
-      Enum.filter(List.wrap(drivers), &(is_binary(&1) and String.downcase(&1) not in excluded))
+      drivers
+      |> List.wrap()
+      |> Enum.filter(&(is_binary(&1) and String.downcase(&1) != "wasmtime"))
+      |> reject_disabled()
 
     host ++ wasmtime_driver()
+  end
+
+  # Nothing would enforce the policy of a Docker worker without OpenShell.
+  defp reject_disabled(drivers) do
+    if System.get_env("MN_OPENSHELL_MODE") == "disabled",
+      do: Enum.reject(drivers, &(String.downcase(&1) == "docker_worker")),
+      else: drivers
   end
 
   defp wasmtime_driver do
@@ -164,16 +168,6 @@ defmodule MirrorNeuron.Cluster.Hardware.Advertisement do
 
   defp advertised_node_capabilities do
     Config.list("MN_NODE_CAPABILITIES", :node_capabilities)
-  end
-
-  defp openshell_driver do
-    cond do
-      System.get_env("MN_OPENSHELL_MODE") == "disabled" -> []
-      System.get_env("MN_OPENSHELL_MODE") == "lazy" -> ["openshell"]
-      System.get_env("OPENSHELL_GATEWAY") not in [nil, ""] -> ["openshell"]
-      System.get_env("OPENSHELL_GATEWAY_ENDPOINT") not in [nil, ""] -> ["openshell"]
-      true -> []
-    end
   end
 
   defp docker_worker_driver do

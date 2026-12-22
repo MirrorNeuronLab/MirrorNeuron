@@ -38,23 +38,16 @@ defmodule MirrorNeuron.Runtime.RunRetry.Safety do
           |> Enum.filter(&(&1.node_id in (step["agent_ids"] || [step["run"]])))
           |> Enum.filter(&(&1.agent_type in ["module", "executor"]))
           |> Enum.reject(&RecoverySafety.config_retry_safe?(&1.config))
-          |> Enum.map(&{step["id"] <> ":" <> &1.node_id, &1})
+          |> Enum.map(&(step["id"] <> ":" <> &1.node_id))
         else
           []
         end
       end)
 
-    handoff_steps =
-      for {id, node} <- unsafe,
-          get_in(node.config, ["artifact_handoff", "version"]) == "mn.artifact_handoff/v1",
-          do: id
-
-    with {:ok, safe} <- RetryArtifacts.verify(job, ledger, manifest, handoff_steps, artifacts) do
-      blocked = for {id, _node} <- unsafe, id not in safe, do: id
-
-      if blocked == [],
+    with :ok <- RetryArtifacts.verify(job, ledger, manifest, artifacts) do
+      if unsafe == [],
         do: :ok,
-        else: {:error, "Uncertain external effects block replay: #{Enum.join(blocked, ", ")}."}
+        else: {:error, "Uncertain external effects block replay: #{Enum.join(unsafe, ", ")}."}
     end
   end
 

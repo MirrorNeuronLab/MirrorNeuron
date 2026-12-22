@@ -79,41 +79,6 @@ services:
     networks:
       - runtime
 
-  openshell:
-    security_opt:
-      - label=disable
-    image: ${OPENSHELL_GATEWAY_IMAGE:-ghcr.io/nvidia/openshell/gateway:0.0.47}
-    container_name: openshell-cluster-openshell
-    command:
-      [
-        "--bind-address",
-        "0.0.0.0",
-        "--port",
-        "${OPENSHELL_GATEWAY_PORT:-58080}",
-      ]
-    user: "${OPENSHELL_GATEWAY_USER:-1000:1000}"
-    group_add:
-      - "${OPENSHELL_GATEWAY_DOCKER_GROUP:-0}"
-    profiles:
-      - openshell
-    restart: unless-stopped
-    expose:
-      - "${OPENSHELL_GATEWAY_PORT:-58080}"
-    environment:
-      HOME: ${MN_HOST_OPENSHELL_STATE_DIR:-./openshell-state}
-      XDG_DATA_HOME: ${MN_HOST_OPENSHELL_STATE_DIR:-./openshell-state}/.local/share
-      OPENSHELL_GATEWAY_CONFIG: ${MN_HOST_OPENSHELL_STATE_DIR:-./openshell-state}/gateway.toml
-      OPENSHELL_DRIVERS: docker
-      OPENSHELL_DB_URL: "sqlite:${MN_HOST_OPENSHELL_STATE_DIR:-./openshell-state}/openshell.db"
-      OPENSHELL_DISABLE_TLS: "true"
-      OPENSHELL_BIND_ADDRESS: 0.0.0.0
-      OPENSHELL_SERVER_PORT: ${OPENSHELL_GATEWAY_PORT:-58080}
-    volumes:
-      - ${MN_HOST_OPENSHELL_STATE_DIR:-./openshell-state}:${MN_HOST_OPENSHELL_STATE_DIR:-./openshell-state}
-      - ${PODMAN_HOST_SOCKET:?Podman API socket is required}:/var/run/docker.sock
-    networks:
-      - runtime
-
   membrane-context-engine:
     image: ${ENGINE_IMAGE:-mirror-neuron-memory-engine:latest}
     container_name: mirror-neuron-context-engine
@@ -267,8 +232,6 @@ services:
       MN_NODE_DISK_AVAILABLE_MB: ${MN_NODE_DISK_AVAILABLE_MB:-}
       MN_NODE_HOST_PATHS: ${MN_NODE_HOST_PATHS:-}
       MN_OPENSHELL_MODE: ${MN_OPENSHELL_MODE:-}
-      OPENSHELL_GATEWAY: ${OPENSHELL_GATEWAY:-}
-      OPENSHELL_GATEWAY_ENDPOINT: ${MN_CORE_OPENSHELL_GATEWAY_ENDPOINT:-}
       MN_NODE_RUNTIME_DRIVERS: ${MN_NODE_RUNTIME_DRIVERS:-}
       MN_NODE_GPU: ${MN_NODE_GPU:-}
       MN_NODE_GPU_COUNT: ${MN_NODE_GPU_COUNT:-}
@@ -333,8 +296,6 @@ services:
       - ${MN_HOST_SHARED_STORAGE_ROOT:-${MN_SHARED_STORAGE_ROOT:-./mn/shared}}:${MN_RUNTIME_SHARED_STORAGE_ROOT:-${MN_CONTAINER_SHARED_STORAGE_ROOT:-/root/.mn/shared}}
       - ${MN_HOST_SHARED_STORAGE_ROOT:-${MN_SHARED_STORAGE_ROOT:-./mn/shared}}:/opt/mirror_neuron/.mn/shared
       - ${MN_HOST_STATE_DIR:-${MN_HOST_HOME_DIR:-./mn}}/sandbox-plugins/bin:/opt/mn/sandbox-clients:ro
-      - ${MN_HOST_OPENSHELL_CONFIG_DIR:-./openshell-config}:/root/.config/openshell:ro
-      - ${MN_HOST_OPENSHELL_CONFIG_DIR:-./openshell-config}:/opt/mirror_neuron/.config/openshell:ro
     networks:
       runtime:
         aliases:

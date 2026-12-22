@@ -50,7 +50,7 @@ defmodule MirrorNeuron.Runtime.BundleContextTest do
     fake_node = %{
       "name" => node_name,
       "status" => "healthy",
-      "runtime_drivers" => ["host_local"],
+      "runtime_drivers" => ["native"],
       "host_paths" => [System.tmp_dir!()],
       "hardware" => %{
         "platform" => %{"os" => "linux"},

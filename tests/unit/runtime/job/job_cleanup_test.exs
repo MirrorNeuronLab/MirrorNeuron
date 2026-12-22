@@ -104,7 +104,7 @@ defmodule MirrorNeuron.Runtime.JobCleanupTest do
     end
   end
 
-  test "sandbox cleanup also terminates owned HostLocal commands" do
+  test "sandbox cleanup also terminates owned Native commands" do
     NodeAdapterStub.reset(self())
 
     assert :ok = JobCleanup.cleanup_sandboxes("paused-service", nil, [])

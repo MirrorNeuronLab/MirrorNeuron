@@ -21,7 +21,7 @@ defmodule MirrorNeuron.Builtins.BlockEventPublication do
          Regex.match?(~r/^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,255}$/, run_id) do
       request = %{
         "run_dir" => Path.join([submission, "outputs", "runs", run_id]),
-        "output_dir" => output_directory(config, environment),
+        "output_dir" => environment["MN_JOB_OUTPUT_DIR"],
         "trusted_root" => trusted,
         "publication" => payload["publication"],
         "handoff" => get_in(payload, ["event_result", "handoff"])
@@ -32,12 +32,6 @@ defmodule MirrorNeuron.Builtins.BlockEventPublication do
       error("event publication requires owner storage and the physical run identity", false)
     end
   end
-
-  defp output_directory(%{"artifact_handoff" => policy}, environment) when is_map(policy) do
-    if policy["export_outputs"] == true, do: environment["MN_JOB_OUTPUT_DIR"], else: nil
-  end
-
-  defp output_directory(_, environment), do: environment["MN_JOB_OUTPUT_DIR"]
 
   def publish_wit(run_dir, output_dir, trusted_root, files) do
     invoke(%{
@@ -57,7 +51,7 @@ defmodule MirrorNeuron.Builtins.BlockEventPublication do
 
     try do
       File.write!(path, Jason.encode!(request))
-      script = Application.app_dir(:mirror_neuron, "priv/openshell_handoff/published_files.py")
+      script = Application.app_dir(:mirror_neuron, "priv/artifacts/published_files.py")
 
       case System.cmd("python3", [script, path], stderr_to_stdout: true) do
         {output, 0} ->

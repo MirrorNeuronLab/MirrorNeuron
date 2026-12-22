@@ -223,7 +223,7 @@ defmodule MirrorNeuron.Runner.DockerWorker.Uploads do
       files =
         :rpc.call(
           coordinator_node,
-          MirrorNeuron.Runner.HostLocal,
+          MirrorNeuron.Runner.Native,
           :list_all_files,
           [source],
           30_000

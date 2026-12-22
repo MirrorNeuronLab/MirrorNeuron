@@ -4,14 +4,13 @@ defmodule MirrorNeuron.Runner do
   the Run, admission fence and durable lifecycle. An adapter translates an
   invocation or cleanup request to operations on its own resources.
   """
-  alias MirrorNeuron.Runner.{DockerCompose, DockerWorker, HostLocal, OpenShell, Wasmtime}
+  alias MirrorNeuron.Runner.{DockerCompose, DockerWorker, Native, Wasmtime}
   alias MirrorNeuron.Runtime.NodeAdmission
   alias MirrorNeuron.SafeAccess
 
   @adapters [
-    {HostLocal, "host_local"},
+    {Native, "native"},
     {DockerWorker, "docker_worker"},
-    {OpenShell, "openshell"},
     {DockerCompose, "docker_compose"},
     {Wasmtime, "wasmtime"}
   ]
@@ -103,22 +102,17 @@ defmodule MirrorNeuron.Runner do
       prepared_adapter(config) ||
         if(is_nil(SafeAccess.map_get(config, "runner_module")), do: Wasmtime)
 
-    if adapter && Code.ensure_loaded?(adapter) && function_exported?(adapter, :control_profile, 1),
-      do: adapter.control_profile(config),
-      else: %{restart_after_stop: false, readiness: :invocation}
+    if adapter && Code.ensure_loaded?(adapter) &&
+         function_exported?(adapter, :control_profile, 1),
+       do: adapter.control_profile(config),
+       else: %{restart_after_stop: false, readiness: :invocation}
   end
 
   def resumable_after_stop?(config), do: control_profile(config).restart_after_stop
 
-  # Older prepared OpenShell definitions can carry just their sandbox identity.
   defp execution_runner(config) do
     SafeAccess.map_get(config, "runner_module") ||
-      cond do
-        SafeAccess.map_get(config, "wasm_component") -> Wasmtime
-        SafeAccess.map_get(config, "sandbox_name") -> OpenShell
-        SafeAccess.map_get(config, "openshell_sandbox_name") -> OpenShell
-        true -> nil
-      end
+      if(SafeAccess.map_get(config, "wasm_component"), do: Wasmtime)
   end
 
   defp prepared_adapter(config) do
@@ -128,9 +122,8 @@ defmodule MirrorNeuron.Runner do
           is_map(SafeAccess.map_get(config, "mn_docker_compose")) ->
             DockerCompose
 
-          (SafeAccess.map_get(config, "runtime_driver") == "docker_worker" or
-             SafeAccess.map_get(config, "docker_worker_container_name")) ||
-              SafeAccess.map_get(config, "docker_worker_compose_service") ->
+          SafeAccess.map_get(config, "runtime_driver") == "docker_worker" ||
+              SafeAccess.map_get(config, "docker_worker_container_name") ->
             DockerWorker
 
           true ->
@@ -148,6 +141,16 @@ defmodule MirrorNeuron.Runner do
   defp resolve(nil), do: {:ok, Wasmtime}
 
   defp resolve("Elixir." <> name), do: resolve(name)
+
+  defp resolve("MirrorNeuron.Runner.HostLocal") do
+    {:error,
+     "This job was prepared for the HostLocal runner, which is now the Native runner. Refresh the job from its blueprint."}
+  end
+
+  defp resolve("MirrorNeuron.Runner.OpenShell") do
+    {:error,
+     "This job was prepared for the OpenShell runner, which is now part of the Docker runner. Refresh the job from its blueprint."}
+  end
 
   defp resolve(module) when is_atom(module) do
     if Code.ensure_loaded?(module) and function_exported?(module, :run, 3),

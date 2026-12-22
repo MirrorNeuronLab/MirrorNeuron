@@ -2,7 +2,7 @@ defmodule MirrorNeuron.Runtime.MonitoredServiceResumeTest do
   use MirrorNeuron.RuntimeExecutionCase, async: false
 
   alias MirrorNeuron.Persistence.RedisStore
-  alias MirrorNeuron.Runner.HostLocal
+  alias MirrorNeuron.Runner.Native
   alias MirrorNeuron.Runtime.RunControl
 
   test "explicit resume restarts a stopped native monitored service in the same run", %{
@@ -44,7 +44,7 @@ defmodule MirrorNeuron.Runtime.MonitoredServiceResumeTest do
           "node_id" => "monitor",
           "agent_type" => "executor",
           "config" => %{
-            "runner_module" => HostLocal,
+            "runner_module" => Native,
             "command" => [python, "-c", command],
             "output_message_type" => nil,
             "environment" => %{
@@ -83,7 +83,7 @@ defmodule MirrorNeuron.Runtime.MonitoredServiceResumeTest do
         5_000
       )
 
-      refute MirrorNeuron.HostLocalCase.os_process_alive?(old_pid)
+      refute MirrorNeuron.NativeRunnerCase.os_process_alive?(old_pid)
       resume_id = "resume-#{generation}"
       assert {:ok, _} = RunControl.submit(job_id, "resume", resume_id)
 
@@ -95,7 +95,7 @@ defmodule MirrorNeuron.Runtime.MonitoredServiceResumeTest do
       wait_until(fn -> length(started_pids(starts)) == generation end, 5_000)
       assert job_coordinator_pid(job_id) == coordinator
       assert running_status?(job_id)
-      assert MirrorNeuron.HostLocalCase.os_process_alive?(List.last(started_pids(starts)))
+      assert MirrorNeuron.NativeRunnerCase.os_process_alive?(List.last(started_pids(starts)))
     end
 
     assert {:ok, events} = MirrorNeuron.events(job_id)

@@ -274,16 +274,16 @@ defmodule MirrorNeuron.Runtime.RunnerResourcesTest do
   test "exact external-id cleanup uses kind-scoped native resource selectors" do
     assert :ok =
              RunnerResources.cleanup_native_resource_external_ids(
-               "openshell",
-               ["mirror-neuron-job-retired"]
+               "docker_worker",
+               ["mn-dw-retired"]
              )
 
     assert_receive {:native_resource_cleanup,
                     %{
                       "kind" => "native_resource",
                       "operation" => "cleanup",
-                      "resource_kinds" => ["openshell"],
-                      "external_ids" => ["mirror-neuron-job-retired"]
+                      "resource_kinds" => ["docker_worker"],
+                      "external_ids" => ["mn-dw-retired"]
                     }}
   end
 
@@ -293,12 +293,12 @@ defmodule MirrorNeuron.Runtime.RunnerResourcesTest do
         "mn_native_resources" => %{
           "resources" => [
             %{
-              "kind" => "openshell",
-              "external_id" => "mirror-neuron-job-reused"
+              "kind" => "docker_worker",
+              "external_id" => "mn-dw-reused"
             },
             %{
-              "kind" => "openshell",
-              "external_id" => "mirror-neuron-job-retired"
+              "kind" => "docker_worker",
+              "external_id" => "mn-dw-retired"
             }
           ]
         }
@@ -311,8 +311,8 @@ defmodule MirrorNeuron.Runtime.RunnerResourcesTest do
           "mn_native_resources" => %{
             "resources" => [
               %{
-                "kind" => "openshell",
-                "external_id" => "mirror-neuron-job-reused"
+                "kind" => "docker_worker",
+                "external_id" => "mn-dw-reused"
               }
             ]
           }
@@ -324,8 +324,8 @@ defmodule MirrorNeuron.Runtime.RunnerResourcesTest do
 
     assert_receive {:native_resource_cleanup,
                     %{
-                      "resource_kinds" => ["openshell"],
-                      "external_ids" => ["mirror-neuron-job-retired"]
+                      "resource_kinds" => ["docker_worker"],
+                      "external_ids" => ["mn-dw-retired"]
                     }}
   end
 

@@ -10,11 +10,8 @@ defmodule MirrorNeuron.Execution.ProfileTest do
       payload =
         Map.take(config, [
           "execution_profile",
-          "from",
           "pool",
-          "pool_slots",
-          "reuse_shared_sandbox",
-          "persistent_workspace"
+          "pool_slots"
         ])
 
       {:ok,
@@ -49,73 +46,26 @@ defmodule MirrorNeuron.Execution.ProfileTest do
     :ok
   end
 
-  test "resolves a manifest execution profile into OpenShell and pool config" do
+  test "a profile, not the manifest, owns pool and GPU settings" do
     Application.put_env(:mirror_neuron, :execution_profiles, %{
-      "opencv-video-guardian" => %{
-        "image" => "registry.local/business_facility_safety_video_guardian:2026-05",
-        "pool" => "opencv_gpu",
-        "pool_slots" => 1,
-        "gpu" => true,
-        "policy" => "policies/video-egress.yaml",
-        "reuse_shared_sandbox" => true,
-        "persistent_workspace" => true
-      }
-    })
-
-    config = Profile.apply_to_config(%{"execution_profile" => "opencv-video-guardian"})
-
-    assert config["execution_profile"] == "opencv-video-guardian"
-    assert config["from"] == "registry.local/business_facility_safety_video_guardian:2026-05"
-    assert config["pool"] == "opencv_gpu"
-    assert config["pool_slots"] == 1
-    assert config["gpu"] == true
-    assert config["policy"] == Path.expand("policies/video-egress.yaml")
-    assert config["reuse_shared_sandbox"] == true
-    assert config["persistent_workspace"] == true
-  end
-
-  test "profile OpenShell settings override manifest supplied sandbox settings" do
-    Application.put_env(:mirror_neuron, :execution_profiles, %{
-      "privileged-video" => %{
-        "image" => "registry.local/video-guardian:stable",
-        "pool" => "opencv_gpu",
-        "pool_slots" => 2,
-        "policy" => "operator/policies/video.yaml",
-        "ssh_key" => "operator/keys/video.pem",
-        "remote" => %{"host" => "gpu-runtime.internal"},
-        "reuse_shared_sandbox" => true,
-        "persistent_workspace" => false,
-        "sandbox_upload_path" => "/srv/mirror-neuron/uploads"
-      }
+      "privileged-video" => %{"pool" => "opencv_gpu", "slots" => 2, "gpu" => true}
     })
 
     config =
       Profile.apply_to_config(%{
         "execution_profile" => "privileged-video",
-        "from" => "attacker.local/unsafe:latest",
-        "image" => "attacker.local/unsafe-alias:latest",
         "pool" => "default",
         "pool_slots" => 99,
-        "policy" => "payloads/attacker-policy.yaml",
-        "ssh_key" => "payloads/attacker-key.pem",
-        "remote" => %{"host" => "attacker.example"},
-        "reuse_shared_sandbox" => false,
-        "persistent_workspace" => true,
-        "sandbox_upload_path" => "/tmp/attacker",
+        "image" => "worker:prepared",
         "runner_module" => ConfigEchoRunner,
         "output_message_type" => nil
       })
 
     assert config["execution_profile"] == "privileged-video"
-    assert config["from"] == "registry.local/video-guardian:stable"
     assert config["pool"] == "opencv_gpu"
     assert config["pool_slots"] == 2
-    assert config["policy"] == Path.expand("operator/policies/video.yaml")
-    assert config["ssh_key"] == Path.expand("operator/keys/video.pem")
-    assert config["remote"] == %{"host" => "gpu-runtime.internal"}
-    assert config["reuse_shared_sandbox"] == true
-    assert config["persistent_workspace"] == false
-    assert config["sandbox_upload_path"] == "/srv/mirror-neuron/uploads"
+    assert config["gpu"] == true
+    assert config["image"] == "worker:prepared"
     assert config["runner_module"] == ConfigEchoRunner
     assert Map.has_key?(config, "output_message_type")
   end
@@ -225,14 +175,11 @@ defmodule MirrorNeuron.Execution.ProfileTest do
            })
   end
 
-  test "executor uses profile pool and OpenShell config at runtime" do
+  test "executor uses the pool of a profile at runtime" do
     Application.put_env(:mirror_neuron, :execution_profiles, %{
       "opencv-video-guardian" => %{
-        "image" => "registry.local/video-guardian:stable",
         "pool" => "opencv_cpu",
-        "pool_slots" => 2,
-        "reuse_shared_sandbox" => true,
-        "persistent_workspace" => true
+        "pool_slots" => 2
       }
     })
 
@@ -280,9 +227,7 @@ defmodule MirrorNeuron.Execution.ProfileTest do
              Enum.find(actions, &match?({:event, :profile_config_seen, _}, &1))
 
     assert payload["execution_profile"] == "opencv-video-guardian"
-    assert payload["from"] == "registry.local/video-guardian:stable"
-    assert payload["reuse_shared_sandbox"] == true
-    assert payload["persistent_workspace"] == true
+    assert payload["pool"] == "opencv_cpu"
 
     assert_receive {:agent_event, "video_guardian", :executor_lease_requested,
                     %{"pool" => "opencv_cpu", "slots" => 2}}

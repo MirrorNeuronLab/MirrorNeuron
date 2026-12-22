@@ -1,6 +1,6 @@
 defmodule MirrorNeuron.Runner.SupervisionTest do
   use ExUnit.Case, async: false
-  alias MirrorNeuron.Runner.HostLocal
+  alias MirrorNeuron.Runner.Native
 
   defp run(script, timeout \\ 0.5) do
     python = System.find_executable("python3")
@@ -10,7 +10,9 @@ defmodule MirrorNeuron.Runner.SupervisionTest do
       "environment" => %{"MN_WORKFLOW_ATTEMPT_ID" => "attempt"}
     }
 
-    HostLocal.stream_command([python, "-u", "-c", script], [], File.cwd!(), config, [])
+    Native.stream_command([python, "-u", "-c", script], [], File.cwd!(), config,
+      isolation: :trusted
+    )
   end
 
   test "real port receipts exclude preparation longer than the command limit" do
@@ -27,12 +29,12 @@ defmodule MirrorNeuron.Runner.SupervisionTest do
 
     # stream_command gets the same environment as its prepared config.
     assert {:ok, "finished\n", 0} =
-             HostLocal.stream_command(
+             Native.stream_command(
                [System.find_executable("python3"), "-u", "-c", script],
                [{"MN_WORKFLOW_ATTEMPT_ID", "attempt"}],
                File.cwd!(),
                %{"timeout_seconds" => 0.5},
-               []
+               isolation: :trusted
              )
   end
 
@@ -48,7 +50,7 @@ defmodule MirrorNeuron.Runner.SupervisionTest do
   end
 
   test "a live process with unchanged progress is terminated" do
-    assert {:error, %{"error" => "host local command timed out"}} =
+    assert {:error, %{"error" => "Native worker command timed out"}} =
              run(~S"""
              import json, time
              for n in range(50):

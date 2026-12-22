@@ -6,11 +6,12 @@ defmodule MirrorNeuron.Runner.DockerWorker.Execution do
   alias MirrorNeuron.Runner.DockerCommand
   alias MirrorNeuron.Runner.DockerWorker.Observations
   alias MirrorNeuron.Runner.DockerWorker.Output
+  alias MirrorNeuron.Runner.DockerWorker.Sandbox
   alias MirrorNeuron.Runner.DockerWorker.Settings
 
-  def run_docker(args, container_name, config, opts) do
-    docker_bin = Settings.docker_bin(config)
-    executable = System.find_executable(docker_bin) || docker_bin
+  def run(command, sandbox, config, opts) do
+    {executable, args, environment} = Sandbox.command(Sandbox.exec_arguments(sandbox, command))
+    container_name = sandbox["name"]
     timeout_ms = Settings.timeout_ms(config)
     deadline = if timeout_ms, do: System.monotonic_time(:millisecond) + timeout_ms
 
@@ -43,11 +44,12 @@ defmodule MirrorNeuron.Runner.DockerWorker.Execution do
           :binary,
           :exit_status,
           :stderr_to_stdout,
+          {:env, environment},
           {:args, Enum.map(args, &String.to_charlist/1)}
         ]
       )
 
-    collect_docker_output(
+    collect_output(
       port,
       container_name,
       config,
@@ -63,7 +65,7 @@ defmodule MirrorNeuron.Runner.DockerWorker.Execution do
       {:error, "failed to invoke docker worker: #{Exception.message(error)}"}
   end
 
-  defp collect_docker_output(
+  defp collect_output(
          port,
          container_name,
          config,
@@ -94,7 +96,7 @@ defmodule MirrorNeuron.Runner.DockerWorker.Execution do
         {next_chunks, next_bytes} =
           Output.append_output(chunks, bytes, clean_data, max_output_bytes)
 
-        collect_docker_output(
+        collect_output(
           port,
           container_name,
           config,
@@ -144,7 +146,7 @@ defmodule MirrorNeuron.Runner.DockerWorker.Execution do
           )
 
         if remaining != 0 do
-          collect_docker_output(
+          collect_output(
             port,
             container_name,
             config,
@@ -193,14 +195,13 @@ defmodule MirrorNeuron.Runner.DockerWorker.Execution do
   end
 
   defp stop_owned_command(port, container_name, config, opts) do
-    # Disconnect output while cleanup retries so an unreachable Docker daemon
+    # Disconnect output while cleanup retries so an unreachable gateway
     # cannot leave an abandoned command filling this process's mailbox.
     if Port.info(port), do: Port.close(port)
 
     result =
       DockerCommand.stop(
-        Settings.docker_bin(config),
-        container_name,
+        Keyword.fetch!(opts, :docker_sandbox),
         Keyword.fetch!(opts, :docker_invocation_dir)
       )
 
@@ -210,7 +211,7 @@ defmodule MirrorNeuron.Runner.DockerWorker.Execution do
 
       {:error, reason} ->
         # Keep ownership registered until cleanup succeeds. Pause/resume and
-        # cancellation must not mistake a failed Docker RPC for reclaimed work.
+        # cancellation must not mistake a failed cleanup for reclaimed work.
         Logger.warning("DockerWorker command cleanup failed; retrying: #{inspect(reason)}")
 
         Process.sleep(1_000)

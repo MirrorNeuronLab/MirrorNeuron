@@ -3,7 +3,7 @@ defmodule MirrorNeuron.Sandbox.WitServices do
   alias MirrorNeuron.Artifacts.SharedStorage
   alias MirrorNeuron.ModelServices.Commands
   alias MirrorNeuron.Runtime.Interactions
-  alias MirrorNeuron.Runner.HostLocal.Context
+  alias MirrorNeuron.Runner.Native.Context
   alias MirrorNeuron.Sandbox.Wasmtime
   alias MirrorNeuron.Sandbox.WitModelWait
   alias MirrorNeuron.Sandbox.WitApprovalWait
@@ -61,7 +61,7 @@ defmodule MirrorNeuron.Sandbox.WitServices do
         is_reference(wit_ref) and key in ["approvals.request", "approvals.status"] ->
           case dispatch.(key, args, nil) do
             {:ok, %{"state" => "pending", "metadata" => %{"request_id" => id}}} ->
-              timeout = MirrorNeuron.Runner.HostLocal.Beacons.timeout_ms(config)
+              timeout = MirrorNeuron.Runner.Native.Beacons.timeout_ms(config)
 
               WitModelWait.run_wait(runner, wit_ref, timeout, fn ->
                 dispatch.("approvals.await", [id], nil)
@@ -75,7 +75,7 @@ defmodule MirrorNeuron.Sandbox.WitServices do
             (key == "model.generate-json" or String.starts_with?(key, "skill.") or
                key in ["agent-skills.run", "packages.call"]) ->
           sdk_node = if key == "model.generate-json", do: coordinator, else: native.executor
-          timeout = MirrorNeuron.Runner.HostLocal.Beacons.timeout_ms(config)
+          timeout = MirrorNeuron.Runner.Native.Beacons.timeout_ms(config)
 
           WitModelWait.run(runner, wit_ref, sdk_node, timeout, fn id ->
             dispatch.(key, args, id)

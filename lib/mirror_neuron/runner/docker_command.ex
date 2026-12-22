@@ -3,99 +3,121 @@ defmodule MirrorNeuron.Runner.DockerCommand do
 
   @registry MirrorNeuron.Runner.DockerProcessRegistry
 
-  # Docker exec clients do not own the lifetime of the process in the container.
-  # Serialize command startup and cancellation in the invocation's private directory.
+  alias MirrorNeuron.Runner.DockerWorker.Sandbox
+
+  # OpenShell limits the size of an argument and of an environment value.
+  @request ".mn-command.json"
+
+  # An OpenShell client does not own the lifetime of the process in the sandbox.
+  # So the supervisor of a command stops it on request, and holds a lock that
+  # tells when nothing is left of it. OpenShell blocks signals to a process
+  # group, so the supervisor signals each process.
   @supervisor """
-  import fcntl, os, signal, subprocess, sys, time
-  mode, root = sys.argv[1:3]
+  import errno, fcntl, json, os, signal, subprocess, sys, threading, time
+  mode, root = sys.argv[1:]
   os.makedirs(root, exist_ok=True)
-  lock = open(os.path.join(root, '.mn-command-lock'), 'a')
-  pid_path = os.path.join(root, '.mn-command-pid')
-  cancelled = os.path.join(root, '.mn-command-cancelled')
-  def stop_group(pid, grace=True):
-      try:
-          if grace:
-              os.killpg(pid, signal.SIGTERM)
-              time.sleep(0.2)
-          os.killpg(pid, signal.SIGKILL)
-      except ProcessLookupError:
-          pass
-  fcntl.flock(lock, fcntl.LOCK_EX)
+  path = lambda name: os.path.join(root, name)
+  lock = open(path('.mn-command-lock'), 'a')
   if mode == 'stop':
-      open(cancelled, 'a').close()
-      if os.path.exists(pid_path):
-          with open(pid_path) as record:
-              stop_group(int(record.read()))
-      sys.exit(0)
-  if os.path.exists(cancelled):
-      sys.exit(125)
-  child = subprocess.Popen(sys.argv[3:], start_new_session=True)
-  try:
-      with open(pid_path, 'w') as record:
-          record.write(str(child.pid))
-  except BaseException:
-      stop_group(child.pid, grace=False)
-      child.wait()
-      raise
-  fcntl.flock(lock, fcntl.LOCK_UN)
-  # Retain the child PID until cleanup holds the lock, preventing PID reuse.
-  os.waitid(os.P_PID, child.pid, os.WEXITED | os.WNOWAIT)
+      open(path('.mn-command-cancelled'), 'a').close()
+      try:
+          requests = os.open(path('.mn-command-stop'), os.O_WRONLY | os.O_NONBLOCK)
+          os.write(requests, b'x')
+      except OSError as error:
+          if error.errno not in (errno.ENOENT, errno.ENXIO, errno.EAGAIN):
+              raise
+      deadline = time.monotonic() + 10
+      while True:
+          try:
+              fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+              sys.exit(0)
+          except BlockingIOError:
+              if time.monotonic() > deadline:
+                  sys.exit('The command is still running')
+              time.sleep(0.02)
   fcntl.flock(lock, fcntl.LOCK_EX)
-  stop_group(child.pid, grace=False)
-  code = child.wait()
-  os.unlink(pid_path)
+  os.mkfifo(path('.mn-command-stop'))
+  requests = os.open(path('.mn-command-stop'), os.O_RDWR)
+  if os.path.exists(path('.mn-command-cancelled')):
+      sys.exit(125)
+  # The request holds credentials, so it is gone before the command starts.
+  with open(path('#{@request}')) as record:
+      request = json.load(record)
+  os.unlink(path('#{@request}'))
+  # Podman on macOS reports the wrong owner for a moment, so an owner's mode isn't
+  # enough for the files that steps share. See `DockerWorker.Sandbox`.
+  with open('/proc/mounts') as mounts:
+      if any(line.split()[2] == 'virtiofs' for line in mounts):
+          os.umask(0)
+          request['environment']['MN_PRIVATE_FILE_MODE'] = '666'
+  child = subprocess.Popen(
+      request['command'],
+      cwd=request['directory'],
+      env={**os.environ, **request['environment']},
+      start_new_session=True,
+  )
+  reaping = threading.Lock()
+  reaped = False
+  def signal_session(number):
+      found = False
+      for pid in filter(str.isdigit, os.listdir('/proc')):
+          try:
+              with open(f'/proc/{pid}/stat') as record:
+                  state, _, group, session = record.read().rpartition(')')[2].split()[:4]
+              if state != 'Z' and str(child.pid) in (group, session):
+                  os.kill(int(pid), number)
+                  found = True
+          except (FileNotFoundError, ProcessLookupError):
+              pass
+      return found
+  def kill_session():
+      # A process can start another one while this looks.
+      while signal_session(signal.SIGKILL):
+          time.sleep(0.01)
+  def stop_on_request():
+      os.read(requests, 1)
+      with reaping:
+          if not reaped:
+              signal_session(signal.SIGTERM)
+              time.sleep(0.2)
+              kill_session()
+  threading.Thread(target=stop_on_request, daemon=True).start()
+  # Keep the PID of the child until its session is gone, to prevent PID reuse.
+  os.waitid(os.P_PID, child.pid, os.WEXITED | os.WNOWAIT)
+  with reaping:
+      kill_session()
+      code = child.wait()
+      reaped = True
   sys.exit(code if code >= 0 else 128 - code)
   """
 
-  def wrap(command, directory), do: ["python3", "-c", @supervisor, "run", directory | command]
+  @doc "Write what `wrap/1` runs into the directory of the invocation."
+  def write_request(directory, command, workdir, environment) do
+    path = Path.join(directory, @request)
+    File.touch!(path)
+    File.chmod!(path, 0o600)
 
-  def validate_runtime(executable, container) do
-    case System.cmd(
-           executable,
-           ["exec", container, "python3", "-c", "import fcntl, os; assert hasattr(os, 'waitid')"],
-           stderr_to_stdout: true
-         ) do
-      {_, 0} ->
-        :ok
-
-      {output, _} ->
-        {:error,
-         "DockerWorker requires Python 3 process supervision in its prepared image: #{output}"}
-    end
-  rescue
-    error -> {:error, Exception.message(error)}
+    File.write!(
+      path,
+      Jason.encode!(%{command: command, directory: workdir, environment: environment})
+    )
   end
 
-  def stop(executable, container, directory) do
-    case System.cmd(
-           executable,
-           ["exec", container, "python3", "-c", @supervisor, "stop", directory],
-           stderr_to_stdout: true
-         ) do
-      {_, 0} ->
+  def wrap(directory), do: ["python3", "-c", @supervisor, "run", directory]
+
+  def stop(sandbox, directory) do
+    case Sandbox.exec(sandbox, ["python3", "-c", @supervisor, "stop", directory]) do
+      {:ok, _} ->
         :ok
 
-      {output, code} ->
-        # A removed/stopped container has no remaining command processes. Other
-        # Docker failures remain errors and keep the invocation owned for retry.
-        case System.cmd(executable, ["inspect", "--format", "{{.State.Running}}", container],
-               stderr_to_stdout: true
-             ) do
-          {"false\n", 0} ->
-            :ok
-
-          {missing, 1} ->
-            if String.contains?(missing, "No such object:") or
-                 String.contains?(missing, "No such container:"),
-               do: :ok,
-               else: {:error, %{exit_code: code, output: output}}
-
-          _ ->
-            {:error, %{exit_code: code, output: output}}
+      {:error, reason} ->
+        # A stopped sandbox has no processes. Any other failure keeps the
+        # invocation owned, so that the caller tries again.
+        case Sandbox.phase(sandbox["name"]) do
+          {:ok, phase} when phase in ["Stopped", :missing] -> :ok
+          _ -> {:error, reason}
         end
     end
-  rescue
-    error -> {:error, Exception.message(error)}
   end
 
   def run(opts, function) do

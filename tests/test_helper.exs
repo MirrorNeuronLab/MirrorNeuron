@@ -45,6 +45,18 @@ Application.put_env(
   end
 )
 
+# Most tests cover the runners themselves. `:sandbox` tests use the launcher
+# that the Core image installs. MN_TEST_SANDBOX=1 uses it for every test.
+if System.get_env("MN_TEST_SANDBOX") == "1" do
+  ExUnit.configure(exclude: [:host_pid])
+else
+  Application.put_env(:mirror_neuron, :sandbox_launcher, [
+    Path.expand("support/passthrough_launcher.sh", __DIR__)
+  ])
+end
+
+unless File.exists?("/opt/mn-sandbox/launcher.mjs"), do: ExUnit.configure(exclude: [:sandbox])
+
 Code.require_file("support/runtime_case.exs", __DIR__)
 Code.require_file("support/scheduler_case.ex", __DIR__)
 Code.require_file("support/workflow_ledger_case.ex", __DIR__)
@@ -62,10 +74,8 @@ Code.require_file("support/runtime_execution_case.ex", __DIR__)
 Code.require_file("support/runtime_flow_case.ex", __DIR__)
 Code.require_file("support/runtime_control_case.ex", __DIR__)
 Code.require_file("support/reconciliation_case.ex", __DIR__)
-Code.require_file("support/host_local_case.ex", __DIR__)
+Code.require_file("support/native_runner_case.ex", __DIR__)
 Code.require_file("support/docker_worker_case.ex", __DIR__)
-Code.require_file("support/open_shell_case.ex", __DIR__)
-Code.require_file("support/open_shell_handoff_case.ex", __DIR__)
 Code.require_file("support/manifest_case.ex", __DIR__)
 Code.require_file("support/model_services_case.ex", __DIR__)
 Code.require_file("support/hardware_case.ex", __DIR__)

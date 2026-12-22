@@ -85,7 +85,7 @@ defmodule MirrorNeuron.Cluster.HardwareTest.AdvertisementTest do
         "devices" => [],
         "capabilities" => ["sdk-advertised"],
         "host_paths" => ["/srv/mn"],
-        "runtime_drivers" => ["host_local", "docker_worker"]
+        "runtime_drivers" => ["native", "docker_worker"]
       })
     )
 
@@ -95,7 +95,7 @@ defmodule MirrorNeuron.Cluster.HardwareTest.AdvertisementTest do
     assert hardware.cpu.logical_processors == 16
     assert hardware.memory.total_mb == 65_536
     assert hardware.host_paths == ["/srv/mn"]
-    assert hardware.runtime_drivers -- ["wasmtime"] == ["host_local", "docker_worker"]
+    assert hardware.runtime_drivers -- ["wasmtime"] == ["native", "docker_worker"]
     assert "sdk-advertised" in hardware.capabilities
   end
 
@@ -109,12 +109,10 @@ defmodule MirrorNeuron.Cluster.HardwareTest.AdvertisementTest do
     refute "docker_worker" in Hardware.info().runtime_drivers
   end
 
-  test "advertises on-demand OpenShell and honors a disabled node policy" do
-    System.put_env("MN_OPENSHELL_MODE", "lazy")
-    assert "openshell" in Hardware.info().runtime_drivers
-
-    System.put_env("MN_NODE_RUNTIME_DRIVERS", "openshell")
+  test "a node installed without OpenShell takes no Docker workers" do
+    System.put_env("MN_DOCKER_WORKER_ENABLED", "1")
+    System.put_env("MN_NODE_RUNTIME_DRIVERS", "docker_worker")
     System.put_env("MN_OPENSHELL_MODE", "disabled")
-    refute "openshell" in Hardware.info().runtime_drivers
+    refute "docker_worker" in Hardware.info().runtime_drivers
   end
 end

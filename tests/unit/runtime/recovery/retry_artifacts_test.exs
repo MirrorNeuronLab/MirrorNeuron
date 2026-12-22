@@ -55,17 +55,17 @@ defmodule MirrorNeuron.Runtime.RetryArtifactsTest do
   test "captures committed handoff references and rejects changed or missing evidence", ctx do
     captured = RetryArtifacts.capture(ctx.job, ctx.ledger, ctx.manifest)
     refute Map.has_key?(captured, "error")
-    assert {:ok, []} = RetryArtifacts.verify(ctx.job, ctx.ledger, ctx.manifest, [], captured)
+    assert :ok = RetryArtifacts.verify(ctx.job, ctx.ledger, ctx.manifest, captured)
     File.write!(ctx.evidence, "other")
-    assert {:error, _} = RetryArtifacts.verify(ctx.job, ctx.ledger, ctx.manifest, [], captured)
+    assert {:error, _} = RetryArtifacts.verify(ctx.job, ctx.ledger, ctx.manifest, captured)
     File.rm!(ctx.evidence)
-    assert {:error, _} = RetryArtifacts.verify(ctx.job, ctx.ledger, ctx.manifest, [], captured)
+    assert {:error, _} = RetryArtifacts.verify(ctx.job, ctx.ledger, ctx.manifest, captured)
   end
 
   test "unversioned references cannot authorize retry", ctx do
     legacy = %{"kind" => "evidence", "path" => "evidence.json"}
     ledger = put_in(ctx.ledger, ["steps", "done", "output"], legacy)
-    assert {:error, _} = RetryArtifacts.verify(ctx.job, ledger, ctx.manifest, [], %{})
+    assert {:error, _} = RetryArtifacts.verify(ctx.job, ledger, ctx.manifest, %{})
     assert %{"error" => _} = RetryArtifacts.capture(ctx.job, ledger, ctx.manifest)
   end
 
@@ -90,11 +90,11 @@ defmodule MirrorNeuron.Runtime.RetryArtifactsTest do
     ledger = put_in(ctx.ledger, ["steps", "done", "output"], result)
     captured = RetryArtifacts.capture(ctx.job, ledger, ctx.manifest)
     refute Map.has_key?(captured, "error")
-    assert {:ok, []} = RetryArtifacts.verify(ctx.job, ledger, ctx.manifest, [], captured)
+    assert :ok = RetryArtifacts.verify(ctx.job, ledger, ctx.manifest, captured)
     File.write!(Path.join(run, "sample.bin"), <<2, 1, 0>>)
-    assert {:error, _} = RetryArtifacts.verify(ctx.job, ledger, ctx.manifest, [], captured)
+    assert {:error, _} = RetryArtifacts.verify(ctx.job, ledger, ctx.manifest, captured)
     File.rm!(Path.join(run, "sample.bin"))
-    assert {:error, _} = RetryArtifacts.verify(ctx.job, ledger, ctx.manifest, [], captured)
+    assert {:error, _} = RetryArtifacts.verify(ctx.job, ledger, ctx.manifest, captured)
   end
 
   test "symlinks cannot replace committed evidence", ctx do

@@ -1,8 +1,9 @@
 defmodule MirrorNeuron.Sandbox.Wasmtime do
   @moduledoc "A WASI command runs in a fresh Wasmtime process with a private invocation directory."
 
-  alias MirrorNeuron.Runner.HostLocal.{Context, Execution}
+  alias MirrorNeuron.Runner.Native.{Context, Execution}
   alias MirrorNeuron.Artifacts.StagedArtifact
+  alias MirrorNeuron.Runner.Sandbox
   alias MirrorNeuron.Sandbox.{WasmtimePayload, WitArtifacts, WitBroker, WitServices}
 
   @max_memory 268_435_456
@@ -124,12 +125,14 @@ defmodule MirrorNeuron.Sandbox.Wasmtime do
                 grants,
                 WitServices.dispatch(config, opts, message),
                 fn socket ->
-                  execute.([executable, component, guest, socket])
+                  execute.([executable, component, guest, socket],
+                    isolation: Sandbox.wasm(workspace, executable, socket)
+                  )
                 end
               )
 
             :error ->
-              execute.(args)
+              execute.(args, isolation: Sandbox.wasm(workspace, executable, nil))
           end
         end)
 
@@ -207,7 +210,8 @@ defmodule MirrorNeuron.Sandbox.Wasmtime do
                  do: MirrorNeuron.inspect_job(opts[:job_id]),
                  else: :rpc.call(owner, MirrorNeuron, :inspect_job, [opts[:job_id]])
                ),
-             %{"submission_id" => id} <- MirrorNeuron.Artifacts.SharedStorage.run_data_ref(record),
+             %{"submission_id" => id} <-
+               MirrorNeuron.Artifacts.SharedStorage.run_data_ref(record),
              true <- ref["submission_id"] == id do
           {:ok, %{"step_input" => StagedArtifact.resolve!(ref)}}
         else

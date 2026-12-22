@@ -71,9 +71,7 @@ defmodule MirrorNeuron.Config.Schema do
         default: 10_000
       ),
       spec("MN_JOB_CALL_TIMEOUT_MS", :job_call_timeout_ms, :integer, default: 15_000),
-      spec("MN_CANCEL_JOB_CALL_TIMEOUT_MS", :cancel_job_call_timeout_ms, :integer,
-        default: 5_000
-      ),
+      spec("MN_CANCEL_JOB_CALL_TIMEOUT_MS", :cancel_job_call_timeout_ms, :integer, default: 5_000),
       spec("MN_MESSAGE_DEFAULT_TTL_SECONDS", :message_default_ttl_seconds, :integer,
         default: 86_400
       ),
@@ -113,11 +111,14 @@ defmodule MirrorNeuron.Config.Schema do
       spec("MN_NODE_HEALTH_PROBE_TIMEOUT_MS", :node_health_probe_timeout_ms, :integer,
         default: 2_000
       ),
-      spec("MN_OPENSHELL_BIN", :openshell_bin, :path, default: "openshell"),
+      spec("MN_OPENSHELL_BIN", :openshell_bin, :path,
+        default: "/opt/mn/sandbox-clients/openshell"
+      ),
+      spec("MN_OPENSHELL_CLIENT_DIR", :openshell_client_dir, :path,
+        default: {:home, ".mn/openshell-state/client"}
+      ),
       spec("MN_DOCKER_BIN", :docker_bin, :path, default: "podman"),
       spec("MN_DOCKER_WORKER_ENABLED", :docker_worker_enabled, :boolean),
-      spec("MN_DOCKER_WORKER_NETWORK", :docker_worker_network, :string),
-      spec("MN_DOCKER_WORKER_BUILDKIT", :docker_worker_buildkit, :boolean),
       spec("MN_BLUEPRINT_PYTHON_ENVS_DIR", :blueprint_python_envs_dir, :path,
         default: {:home, ".mn/cache/blueprint-python-envs"}
       ),

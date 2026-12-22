@@ -1,4 +1,4 @@
-# HostLocal uses the same Python 3.12 as the native SDK, API, and CLI. Both
+# Native runner uses the same Python 3.12 as the native SDK, API, and CLI. Both
 # stages use Bookworm and pinned multi-architecture digests.
 ARG PYTHON_IMAGE=docker.io/library/python:3.12.14-slim-bookworm@sha256:392307d22300de8b5986851a12d9176dfc0fc073e65bf6523ebd7dcbeb23564e
 ARG ELIXIR_IMAGE=docker.io/hexpm/elixir:1.18.4-erlang-28.3-debian-bookworm-20260610-slim@sha256:00153b7780e105e742099378fca72d35c21825890d721a838b8a0a1432bdcb1a
@@ -9,11 +9,20 @@ WORKDIR /build
 COPY native/wasmtime-runner ./
 RUN cargo build --locked --release --jobs "$CARGO_BUILD_JOBS"
 
+# Anthropic sandbox-runtime confines every Native and Wasm worker. The launcher
+# is the copy that mn-sdk installs on native hosts; see mn_sdk/sandbox/launcher.
+FROM docker.io/library/node:24.24.0-bookworm-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202 AS sandbox-launcher
+WORKDIR /opt/mn-sandbox
+COPY native/sandbox-launcher/ ./
+RUN npm ci --omit=dev --ignore-scripts --no-audit --no-fund
+
 FROM ${PYTHON_IMAGE} AS python-runtime
 FROM ${ELIXIR_IMAGE}
 
 COPY --from=python-runtime /usr/local/ /usr/local/
 COPY --from=wasmtime-host /build/target/release/mn-wasmtime-runner /usr/local/bin/
+COPY --from=sandbox-launcher /usr/local/bin/node /usr/local/bin/
+COPY --from=sandbox-launcher /opt/mn-sandbox /opt/mn-sandbox
 ENV PATH="/usr/local/bin:${PATH}"
 
 ARG CORE_RELEASE_TAG=""
@@ -48,6 +57,10 @@ RUN sed -i "s|http://deb.debian.org|${DEBIAN_MIRROR}|g" /etc/apt/sources.list.d/
     libsqlite3-0 \
     libuuid1 \
     zlib1g \
+    acl \
+    bubblewrap \
+    ripgrep \
+    socat \
     && rm -rf /var/lib/apt/lists/*
 
 RUN ldconfig \

@@ -18,8 +18,6 @@ REDIS_WAIT_REPLICAS="${MN_REDIS_WAIT_REPLICAS:-0}"
 REDIS_WAIT_TIMEOUT_MS="${MN_REDIS_WAIT_TIMEOUT_MS:-100}"
 EXECUTOR_CAPACITY="${MN_EXECUTOR_MAX_CONCURRENCY:-2}"
 DIST_PORT="${MN_DIST_PORT:-4370}"
-START_OPENSHELL="1"
-RECREATE_OPENSHELL="0"
 RESTART_RUNTIME="0"
 
 usage() {
@@ -47,8 +45,6 @@ options:
       --cookie <cookie>          Erlang cookie, defaults to mirrorneuron
       --executor-capacity <n>    Local executor lease capacity, defaults to 2
       --dist-port <port>         Erlang distribution port, defaults to 4370
-      --skip-openshell           Do not start openshell gateway automatically
-      --recreate-openshell       Force destroy/recreate of the openshell gateway
       --restart-runtime          Stop an existing local MirrorNeuron runtime on this port before starting
   -h, --help                     Show this help
 EOF
@@ -125,14 +121,6 @@ while [ "$#" -gt 0 ]; do
     DIST_PORT="$2"
     shift 2
     ;;
-  --skip-openshell)
-    START_OPENSHELL="0"
-    shift
-    ;;
-  --recreate-openshell)
-    RECREATE_OPENSHELL="1"
-    shift
-    ;;
   --restart-runtime)
     RESTART_RUNTIME="1"
     shift
@@ -208,44 +196,6 @@ fi
 echo "  executor capacity: $MN_EXECUTOR_MAX_CONCURRENCY"
 echo "  dist port: $MN_DIST_PORT"
 
-ensure_openshell_gateway() {
-  if openshell status >/dev/null 2>&1 && NO_COLOR=1 openshell sandbox list >/dev/null 2>&1; then
-    echo "OpenShell gateway is already healthy; reusing it."
-    openshell status
-    return
-  fi
-
-  echo "OpenShell gateway is unavailable or unhealthy; recreating it..."
-  openshell gateway destroy --name openshell >/dev/null 2>&1 || true
-
-  if [ "$RECREATE_OPENSHELL" = "1" ]; then
-    echo "Recreating OpenShell gateway..."
-    openshell gateway start --recreate
-  else
-    echo "OpenShell gateway is not healthy; starting it..."
-    openshell gateway start
-  fi
-
-  if openshell status >/dev/null 2>&1 && NO_COLOR=1 openshell sandbox list >/dev/null 2>&1; then
-    openshell status
-    return
-  fi
-
-  cat >&2 <<EOF
-OpenShell gateway start failed.
-
-Try one of these:
-  1. Retry this script with --recreate-openshell
-  2. Start the runtime without touching OpenShell:
-     bash scripts/start_cluster_node.sh --box1-ip $BOX1_IP --box2-ip $BOX2_IP --box $BOX_INDEX --skip-openshell
-  3. Manually reset OpenShell:
-     openshell gateway destroy --name openshell
-     openshell gateway start
-     openshell status
-EOF
-  exit 1
-}
-
 ensure_epmd() {
   if epmd -names >/dev/null 2>&1; then
     return
@@ -299,10 +249,6 @@ If you want to replace it, rerun with:
 EOF
   exit 0
 }
-
-if [ "$START_OPENSHELL" = "1" ]; then
-  ensure_openshell_gateway
-fi
 
 ensure_epmd
 handle_existing_runtime

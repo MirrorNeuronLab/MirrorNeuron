@@ -225,7 +225,7 @@ defmodule MirrorNeuron.Runtime.WorkflowMessageTest do
   end
 
   @tag :tmp_dir
-  test "HostLocal receives the same scoped key as the Docker/OpenShell environment", %{
+  test "Native receives the same scoped key as the Docker environment", %{
     tmp_dir: tmp_dir
   } do
     outgoing =
@@ -241,7 +241,7 @@ defmodule MirrorNeuron.Runtime.WorkflowMessageTest do
     }
 
     assert {:ok, result} =
-             MirrorNeuron.Runner.HostLocal.run(%{}, config,
+             MirrorNeuron.Runner.Native.run(%{}, config,
                message: outgoing,
                job_id: "job",
                agent_id: "intake__worker"

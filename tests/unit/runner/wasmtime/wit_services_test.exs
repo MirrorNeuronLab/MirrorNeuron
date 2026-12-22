@@ -127,7 +127,7 @@ defmodule MirrorNeuron.Runner.WitServicesTest do
             "wit_skill" ->
               assert timeout == :infinity
               Agent.update(track, fn {_, calls, _} -> {id, calls + 1, 0} end)
-              Process.sleep(1_800)
+              Process.sleep(2_800)
               %{"value" => %{"citations" => ["source"]}}
 
             "wit_model_status" ->
@@ -167,7 +167,7 @@ defmodule MirrorNeuron.Runner.WitServicesTest do
         "agent_beacon_required" => true,
         "beacon_interval_ms" => 100,
         "beacon_timeout_ms" => 600,
-        "timeout_seconds" => if(operation == "macos-logs.observe", do: 3, else: 1)
+        "timeout_seconds" => if(operation == "macos-logs.observe", do: 4, else: 2)
       }
 
       parent = self()

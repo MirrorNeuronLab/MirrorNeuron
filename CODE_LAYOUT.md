@@ -80,10 +80,10 @@ contracts; this layout does not add a GPU reservation within a Job.
 | `cluster/hardware/`           | Native snapshots, GPU parsing and hardware advertisement                            | `MirrorNeuron.Cluster.Hardware`                            |
 | `model_services/`             | Service advertisement, registration, preparation commands and requests              | `MirrorNeuron.ModelServices`                               |
 | `monitor/`                    | Job/agent views, bounded projections, metrics and control actions                   | `MirrorNeuron.Monitor`                                     |
-| `runner/host_local/`          | Host command preparation, process ownership, streaming and uploads                  | `MirrorNeuron.Runner.HostLocal`                            |
-| `runner/docker_worker/`       | Container preparation, workspace, execution and output                              | `MirrorNeuron.Runner.DockerWorker`                         |
+| `runner/native/`          | Host command preparation, process ownership, streaming and uploads                  | `MirrorNeuron.Runner.Native`                            |
+| `runner/docker_worker/`       | Prepared OpenShell sandbox, workspace, execution and output                         | `MirrorNeuron.Runner.DockerWorker`                         |
 | `runner/wasmtime/`            | WASI command execution, payload staging and WIT host services                       | `MirrorNeuron.Runner.Wasmtime`                             |
-| `runner/open_shell/`          | Sandbox invocation, transport, staging, uploads and policy paths                    | `MirrorNeuron.Runner.OpenShell`                            |
+| `runner/sandbox.ex`           | Binds sandbox-runtime settings to Native and Wasm commands                          | `MirrorNeuron.Runner.Sandbox`                              |
 | `builtins/executor/`          | Invocation, leases, event decoding, retry and artifact results                      | `MirrorNeuron.Builtins.Executor`                           |
 
 The paths above are relative to `lib/mirror_neuron/`. Job gRPC operations live in
@@ -94,12 +94,13 @@ The paths above are relative to `lib/mirror_neuron/`. Job gRPC operations live i
 ## Runners and native code
 
 Every execution adapter lives under `lib/mirror_neuron/runner/`: the entry module
-is `runner/<adapter>.ex` and its implementation, including job sandboxes, is in
-`runner/<adapter>/`. Some modules there keep their `MirrorNeuron.Sandbox.*` names.
+is `runner/<adapter>.ex` and its implementation is in `runner/<adapter>/`.
+Some Wasm modules keep their `MirrorNeuron.Sandbox.*` names.
 
 Non-Elixir code that is compiled separately lives under `native/`, one directory
-per crate. `native/wasmtime-runner/` builds the `mn-wasmtime-runner` host binary
-used by `MirrorNeuron.Runner.Wasmtime`. Files needed at runtime without
+per program. `native/wasmtime-runner/` builds the `mn-wasmtime-runner` host binary
+used by `MirrorNeuron.Runner.Wasmtime`. `native/sandbox-launcher/` is the Node
+launcher that starts sandbox-runtime for Native and Wasm commands. Files needed at runtime without
 compilation live under `priv/`.
 
 ## Tests
@@ -123,8 +124,7 @@ export MN_HOME="$(mktemp -d)"
 mix test
 ```
 
-Python handoff tests execute the SDK wrappers through a fake OpenShell transport.
-They need the sibling `mn-sdk` checkout and a compatible Python environment
+The Python artifact tests and the block worker tests need the sibling `mn-sdk` checkout and a compatible Python environment
 (Python 3.12 is used for these checks). For an editable workspace, configure
 that interpreter and source root before running the suite:
 
@@ -133,7 +133,8 @@ export MN_TEST_PYTHON=/absolute/path/to/python-environment/bin/python
 export PATH="$(dirname "$MN_TEST_PYTHON"):$PATH"
 mn_sdk_root="$(cd ../mn-sdk/python && pwd)"
 export PYTHONPATH="$mn_sdk_root${PYTHONPATH:+:$PYTHONPATH}"
-mix test tests/e2e/runner/open_shell/handoff tests/unit/runner/open_shell/block_event_runner_test.exs
+mix test
+python3 -m pytest tests/artifacts
 ```
 
 The durable flow fixtures start their own supervision tree. `mn_test` runs them

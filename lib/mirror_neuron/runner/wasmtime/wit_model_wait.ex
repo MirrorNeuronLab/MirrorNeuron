@@ -2,7 +2,7 @@ defmodule MirrorNeuron.Sandbox.WitModelWait do
   @moduledoc "Observe suspended WIT calls and durable approval continuations without guest compute."
   alias MirrorNeuron.ModelServices.Commands
   alias MirrorNeuron.Runner.CommandBudget
-  alias MirrorNeuron.Runner.HostLocal.Beacons
+  alias MirrorNeuron.Runner.Native.Beacons
 
   @poll_ms 2_000
 

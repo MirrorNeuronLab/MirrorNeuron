@@ -30,7 +30,6 @@ defmodule MirrorNeuron.Runner.WasmtimeTest do
     assert "wasmtime" == MirrorNeuron.Runner.driver(config)
     assert "wasmtime" == MirrorNeuron.Runner.driver(Map.delete(config, "runner_module"))
     assert is_nil(MirrorNeuron.Runner.driver(%{}))
-    assert "openshell" == MirrorNeuron.Runner.driver(%{"sandbox_name" => "existing-worker"})
     File.write!(Path.join(base, "worker.wasm"), <<127, "ELF", 0, 0, 0, 0>>)
     assert {:error, reason} = Wasmtime.run(%{}, config, opts)
     assert reason =~ "component binary" or reason =~ "executable unavailable"

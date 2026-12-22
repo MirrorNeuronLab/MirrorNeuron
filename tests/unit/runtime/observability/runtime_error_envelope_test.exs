@@ -15,7 +15,7 @@ defmodule MirrorNeuron.Runtime.ErrorEnvelopeTest do
         "stdout" => logs,
         "raw_output" => logs,
         "attempts" => 2,
-        "runner" => "host_local"
+        "runner" => "native"
       })
 
     assert error["code"] == "runtime.command.failed"

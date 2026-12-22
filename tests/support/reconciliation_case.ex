@@ -337,7 +337,7 @@ defmodule MirrorNeuron.ReconciliationCase do
       "name" => name,
       "status" => "healthy",
       "capabilities" => ["cuda", "llm"],
-      "runtime_drivers" => ["host_local"],
+      "runtime_drivers" => ["native"],
       "hardware" => %{
         "cpu" => %{"logical_processors" => 16},
         "memory" => %{"available_mb" => 65_536},

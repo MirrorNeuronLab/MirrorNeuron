@@ -63,7 +63,7 @@ defmodule MirrorNeuron.ResourceSpec.Inventory do
         Values.list_value(Values.map_get(hardware || %{}, "runtime_drivers"))
 
     case drivers |> Enum.map(&String.downcase/1) |> Enum.uniq() do
-      [] -> ["host_local"]
+      [] -> ["native"]
       values -> values
     end
   end
