@@ -20,6 +20,7 @@ defmodule MirrorNeuron.Runtime.JobRelocationReconciler do
     end
 
     Process.send_after(self(), :reconcile, 30_000)
-    {:noreply, state}
+    # Hibernating frees what the sweep read.
+    {:noreply, state, :hibernate}
   end
 end

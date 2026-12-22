@@ -20,24 +20,44 @@ defmodule MirrorNeuron.Runtime.QueueReconciliation do
   end
 
   defp discover do
-    with {:ok, jobs} <- store().list_jobs(), {:ok, state} <- snapshot() do
+    # Read the runs before the reservations. The other order could take a run
+    # that was admitted in between for one without a reservation.
+    with {:ok, candidates} <- unfinished_local_runs(), {:ok, state} <- snapshot() do
       known =
         MapSet.new(
           Map.keys(state["reservations"]) ++
             Enum.map(state["queue"] ++ state["deferred"], & &1["run_id"])
         )
 
-      jobs
-      |> Enum.filter(
-        &(local_run?(&1) and &1["status"] in ["queued" | @active] and
-            not MapSet.member?(known, &1["job_id"]))
-      )
+      candidates
+      |> Enum.reject(&MapSet.member?(known, &1["job_id"]))
       # Import existing consumers before considering capacity for waiting work.
       |> Enum.sort_by(&{&1["status"] == "queued", &1["submitted_at"], &1["job_id"]})
       |> Enum.reduce_while(:ok, fn job, :ok ->
         case repair(job["job_id"], job["status"] == "queued") do
           {:error, _} = err -> {:halt, err}
           _ -> {:cont, :ok}
+        end
+      end)
+    end
+  end
+
+  # A saved run holds its whole manifest and workflow state. This sweep runs
+  # every few seconds, so it reads one run at a time and keeps three fields.
+  defp unfinished_local_runs do
+    with {:ok, ids} <- store().list_job_ids() do
+      Enum.reduce_while(ids, {:ok, []}, fn id, {:ok, runs} ->
+        case store().fetch_admission_job(id) do
+          {:ok, job, _witness} ->
+            if job["status"] in ["queued" | @active] and local_run?(job),
+              do: {:cont, {:ok, [Map.take(job, ~w(job_id status submitted_at)) | runs]}},
+              else: {:cont, {:ok, runs}}
+
+          {:error, reason} when reason == :not_found or is_struct(reason, Jason.DecodeError) ->
+            {:cont, {:ok, runs}}
+
+          error ->
+            {:halt, error}
         end
       end)
     end

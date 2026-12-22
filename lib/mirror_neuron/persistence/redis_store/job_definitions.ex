@@ -113,19 +113,22 @@ defmodule MirrorNeuron.Persistence.RedisStore.JobDefinitions do
   end
 
   def list_job_definitions do
+    with {:ok, definitions} <- reduce_job_definitions([], &[&1 | &2]),
+         do: {:ok, Enum.reverse(definitions)}
+  end
+
+  # A definition holds its whole manifest. Periodic work uses this to hold one
+  # definition at a time instead of all of them.
+  def reduce_job_definitions(initial, function) do
     with {:ok, job_ids} <- Connection.command(["SMEMBERS", Keys.key(@job_definitions_set)]) do
       job_ids
       |> Enum.sort()
-      |> Enum.reduce_while({:ok, []}, fn job_id, {:ok, definitions} ->
+      |> Enum.reduce_while({:ok, initial}, fn job_id, {:ok, acc} ->
         case fetch_job_definition(job_id) do
-          {:ok, definition} -> {:cont, {:ok, [definition | definitions]}}
+          {:ok, definition} -> {:cont, {:ok, function.(definition, acc)}}
           {:error, reason} -> {:halt, {:error, reason}}
         end
       end)
-      |> case do
-        {:ok, definitions} -> {:ok, Enum.reverse(definitions)}
-        error -> error
-      end
     else
       {:error, reason} -> {:error, Values.format_reason(reason)}
     end

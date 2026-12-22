@@ -84,7 +84,9 @@ defmodule MirrorNeuron.Runtime.NodeAdmissionTest do
       end)
     end
 
-    def list_jobs, do: {:ok, Agent.get(__MODULE__, & &1.jobs)}
+    def list_job_ids,
+      do: {:ok, Agent.get(__MODULE__, &Enum.map(&1.jobs, fn j -> j["job_id"] end))}
+
     def put_jobs(jobs), do: Agent.update(__MODULE__, &Map.put(&1, :jobs, jobs))
 
     def fetch_cancellation(id) do
@@ -428,6 +430,22 @@ defmodule MirrorNeuron.Runtime.NodeAdmissionTest do
     Store.put_jobs([active])
     assert {:error, :missing_node_reservation} = NodeAdmission.submit(job("arrival"))
     assert {:ok, %{"reservations" => %{}}} = NodeAdmission.snapshot()
+  end
+
+  test "a sweep keeps none of the saved runs it reads" do
+    manifest = %{"nodes" => Enum.map(1..50_000, &%{"node_id" => "node-#{&1}"})}
+
+    Store.put_jobs(
+      for id <- 1..4 do
+        Map.merge(job("finished-#{id}"), %{"status" => "completed", "manifest" => manifest})
+      end
+    )
+
+    # Started without its registered name, beside the application's own.
+    {:ok, pid} = GenServer.start_link(NodeAdmission, [])
+    assert %{failure: nil} = :sys.get_state(pid)
+    assert {:memory, bytes} = Process.info(pid, :memory)
+    assert bytes < 1_000_000
   end
 
   test "absent resource policy defaults, outages deny new work and cleanup remains live" do

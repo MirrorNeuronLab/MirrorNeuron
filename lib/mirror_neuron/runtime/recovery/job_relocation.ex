@@ -189,13 +189,8 @@ defmodule MirrorNeuron.Runtime.JobRelocation do
   end
 
   def reconcile_cleanup do
-    with {:ok, definitions} <- RedisStore.list_job_definitions() do
-      definitions
-      |> Enum.filter(
-        &(&1["status"] == "relocated" and
-            get_in(&1, ["relocation", "phase"]) in ["committed", "cleanup_pending"])
-      )
-      |> Enum.each(fn definition ->
+    with {:ok, pending} <- RedisStore.reduce_job_definitions([], &pending_cleanup/2) do
+      Enum.each(pending, fn definition ->
         journal = definition["relocation"]
 
         command(
@@ -210,6 +205,13 @@ defmodule MirrorNeuron.Runtime.JobRelocation do
         )
       end)
     end
+  end
+
+  defp pending_cleanup(definition, pending) do
+    if definition["status"] == "relocated" and
+         get_in(definition, ["relocation", "phase"]) in ["committed", "cleanup_pending"],
+       do: [Map.take(definition, ~w(job_id relocation)) | pending],
+       else: pending
   end
 
   defp freeze(request) do

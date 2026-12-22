@@ -2,8 +2,8 @@ defmodule MirrorNeuron.Runtime.JobResponseReconciler do
   @moduledoc false
   use GenServer
 
+  alias MirrorNeuron.Persistence.RedisStore
   alias MirrorNeuron.Runtime.JobResponse
-  alias MirrorNeuron.Runtime.StableJob
 
   @interval_ms 30_000
 
@@ -23,14 +23,15 @@ defmodule MirrorNeuron.Runtime.JobResponseReconciler do
   @impl true
   def handle_cast(:reconcile, state) do
     reconcile()
-    {:noreply, state}
+    {:noreply, state, :hibernate}
   end
 
   @impl true
   def handle_info(:reconcile, state) do
     reconcile()
     Process.send_after(self(), :reconcile, @interval_ms)
-    {:noreply, state}
+    # Hibernating frees what the sweep read.
+    {:noreply, state, :hibernate}
   end
 
   # Native gRPC clients can leave transport lifecycle notifications in their
@@ -38,9 +39,11 @@ defmodule MirrorNeuron.Runtime.JobResponseReconciler do
   def handle_info(_message, state), do: {:noreply, state}
 
   defp reconcile do
-    case StableJob.list(include_archived: true) do
-      {:ok, definitions} -> Enum.each(definitions, &JobResponse.ensure_started/1)
-      _ -> :ok
-    end
+    RedisStore.reduce_job_definitions(:ok, fn definition, :ok ->
+      unless definition["status"] in ["relocated", "relocation_staged"],
+        do: JobResponse.ensure_started(definition)
+
+      :ok
+    end)
   end
 end

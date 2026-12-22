@@ -179,6 +179,9 @@ defmodule MirrorNeuron.Persistence.RedisStore.JobsTest do
     assert {:ok, definitions} = RedisStore.list_job_definitions()
     assert Enum.any?(definitions, &(&1["job_id"] == stable_job_id))
 
+    assert {:ok, ids} = RedisStore.reduce_job_definitions([], &[&1["job_id"] | &2])
+    assert Enum.reverse(ids) == Enum.map(definitions, & &1["job_id"])
+
     assert :ok = RedisStore.delete_job_definition(stable_job_id)
     assert {:ok, _run} = RedisStore.fetch_job(run_id)
     assert :ok = RedisStore.delete_job(run_id)

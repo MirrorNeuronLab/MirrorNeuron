@@ -51,7 +51,8 @@ defmodule MirrorNeuron.Runtime.NodeAdmission do
     end
 
     timer = Process.send_after(self(), :tick, 5_000)
-    {:noreply, %{state | timer: timer, failure: failure}}
+    # Hibernating frees what the sweep read.
+    {:noreply, %{state | timer: timer, failure: failure}, :hibernate}
   end
 
   def handle_cast(:wake, state) do

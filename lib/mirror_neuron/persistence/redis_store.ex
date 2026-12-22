@@ -99,6 +99,7 @@ defmodule MirrorNeuron.Persistence.RedisStore do
   defdelegate job_definition_exists?(job_id), to: JobDefinitions
   defdelegate execution_exists?(run_id), to: Jobs
   defdelegate list_job_definitions(), to: JobDefinitions
+  defdelegate reduce_job_definitions(initial, function), to: JobDefinitions
   defdelegate delete_job_definition(job_id), to: JobDefinitions
   defdelegate reserve_schedule_occurrence(schedule_id, token, record, lock), to: Schedules
   defdelegate complete_schedule_occurrence(schedule_id, token, record, lock), to: Schedules

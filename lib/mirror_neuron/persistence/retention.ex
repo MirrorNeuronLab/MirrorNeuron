@@ -30,14 +30,15 @@ defmodule MirrorNeuron.Persistence.Retention do
   def handle_info({:sweep, token}, %{sweep_token: token} = state) do
     state = clear_sweep_timer(state)
     run_sweep()
-    {:noreply, schedule_sweep(state)}
+    # Hibernating frees what the sweep read.
+    {:noreply, schedule_sweep(state), :hibernate}
   end
 
   def handle_info({:sweep, _stale_token}, state), do: {:noreply, state}
 
   def handle_info(:sweep, state) do
     run_sweep()
-    {:noreply, state}
+    {:noreply, state, :hibernate}
   end
 
   @impl true
