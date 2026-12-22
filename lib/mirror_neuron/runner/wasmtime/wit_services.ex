@@ -60,8 +60,9 @@ defmodule MirrorNeuron.Sandbox.WitServices do
       cond do
         is_reference(wit_ref) and key in ["approvals.request", "approvals.status"] ->
           case dispatch.(key, args, nil) do
-            {:ok, %{"state" => "pending", "metadata" => %{"request_id" => id}}} ->
+            {:ok, %{"state" => "pending", "metadata" => %{"request_id" => id}} = record} ->
               timeout = MirrorNeuron.Runner.Native.Beacons.timeout_ms(config)
+              WitModelWait.announce_wait(runner, wit_ref, record)
 
               WitModelWait.run_wait(runner, wit_ref, timeout, fn ->
                 dispatch.("approvals.await", [id], nil)

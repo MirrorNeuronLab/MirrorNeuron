@@ -1,7 +1,7 @@
 defmodule MirrorNeuron.Runner.WitServicesTest do
   use MirrorNeuron.RedisStoreCase, async: false
   alias MirrorNeuron.Persistence.RedisStore
-  alias MirrorNeuron.Runtime.Interactions
+  alias MirrorNeuron.Runtime.{Interactions, WorkflowActivity}
   alias MirrorNeuron.Sandbox.{WasmtimePayload, WitArtifacts, WitBroker, WitServices}
 
   setup do
@@ -243,7 +243,15 @@ defmodule MirrorNeuron.Runner.WitServicesTest do
       "timeout_seconds" => 5
     }
 
-    opts = [job_id: "execution", agent_id: "review", run_id: "workflow", payloads_path: root]
+    parent = self()
+
+    opts = [
+      job_id: "execution",
+      agent_id: "review",
+      run_id: "workflow",
+      payloads_path: root,
+      event_callback: fn type, payload -> send(parent, {type, payload}) end
+    ]
 
     for hang <- [false, true] do
       id = "async-review-#{hang}-#{System.unique_integer([:positive])}"
@@ -257,6 +265,24 @@ defmodule MirrorNeuron.Runner.WitServicesTest do
       # The same guest-beacon limit would have killed a polling guest here.
       Process.sleep(1_200)
       assert Task.yield(task, 0) == nil
+
+      # The supervisor learns once that this step waits for a person, and until when.
+      assert_received {:agent_beacon, %{"source" => "agent", "wait_id" => wait} = waiting}
+      assert waiting["wait_timeout_ms"] in 5_000..10_000
+      refute_received {:agent_beacon, %{"wait_id" => _}}
+      now = "2026-01-01T00:00:00Z"
+
+      step =
+        %{
+          "supervision" => "activity",
+          "status" => "running",
+          "agent_ids" => ["review"],
+          "current_attempt" => %{"attempt_id" => "attempt"}
+        }
+        |> WorkflowActivity.start(now)
+        |> WorkflowActivity.observe(waiting, now)
+
+      assert %{"work_state" => "waiting", "waiting_id" => ^wait} = step
 
       assert {:ok, _} =
                Interactions.command(%{
@@ -273,6 +299,11 @@ defmodule MirrorNeuron.Runner.WitServicesTest do
         assert {:ok, %{"stdout" => output}} = Task.await(task, 5_000)
         assert Jason.decode!(output)["state"] == "responded"
       end
+
+      assert_received {:agent_beacon, %{"source" => "agent", "status" => "working"} = resumed}
+
+      assert %{"work_state" => "active", "waiting_id" => nil} =
+               WorkflowActivity.observe(step, resumed, now)
     end
   end
 

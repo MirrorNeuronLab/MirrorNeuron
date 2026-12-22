@@ -128,13 +128,16 @@ defmodule MirrorNeuron.Runner.Native.EventDecoder do
         _ -> %{"message" => raw_payload}
       end
 
-    decoded =
+    {decoded, state} =
       case state do
         %{wasm_pid: pid} ->
-          decoded |> Map.take(["progress_sequence", "message"]) |> Map.put("pid", pid)
+          decoded
+          |> Map.take(["progress_sequence", "message"])
+          |> Map.put("pid", pid)
+          |> after_runner_progress(state)
 
         _ ->
-          decoded
+          {decoded, state}
       end
 
     now = Beacons.now_ms()
@@ -152,4 +155,13 @@ defmodule MirrorNeuron.Runner.Native.EventDecoder do
     budget = MirrorNeuron.Runner.CommandBudget.observe(state.budget, :agent_beacon, payload, now)
     {"", %{state | sequence: state.sequence + 1, last_agent_beacon_at: now, budget: budget}}
   end
+
+  # The runner reports a guest's human waits itself (see WitModelWait).
+  defp after_runner_progress(%{"progress_sequence" => guest} = decoded, state)
+       when is_integer(guest) do
+    {%{decoded | "progress_sequence" => guest + Map.get(state, :host_progress, 0)},
+     Map.put(state, :guest_progress, guest)}
+  end
+
+  defp after_runner_progress(decoded, state), do: {decoded, state}
 end

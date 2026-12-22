@@ -5,9 +5,25 @@ defmodule MirrorNeuron.Sandbox.WitModelWait do
   alias MirrorNeuron.Runner.Native.Beacons
 
   @poll_ms 2_000
+  @max_wait_ms 86_400_000
 
   def bind(command, nil), do: command
   def bind(command, id), do: Map.put(command, "observation_id", id)
+
+  @doc """
+  Report one human wait, bounded by the interaction's own deadline.
+
+  A suspended guest cannot emit its own beacon, so without this the workflow
+  supervisor would count the reviewer's time as a step that stopped working.
+  """
+  def announce_wait(runner, ref, %{"id" => id, "expires_at" => expiry}) when is_integer(expiry) do
+    timeout = expiry - System.system_time(:millisecond)
+    wait_id = Base.encode16(:crypto.hash(:sha256, id), case: :lower)
+    send(runner, {:wit_model_status, ref, {:waiting, wait_id, timeout}})
+    :ok
+  end
+
+  def announce_wait(_runner, _ref, _record), do: :ok
 
   def run_wait(runner, ref, beacon_timeout, invoke) do
     run(runner, ref, nil, beacon_timeout, fn _ -> invoke.() end)
@@ -75,6 +91,16 @@ defmodule MirrorNeuron.Sandbox.WitModelWait do
     end
   end
 
+  def observe(%{wasm_pid: _} = state, {:waiting, id, timeout}, now) when timeout > 0 do
+    state
+    |> Map.put(:wit_wait, id)
+    |> progress(
+      "waiting",
+      %{"wait_id" => id, "wait_timeout_ms" => min(timeout, @max_wait_ms)},
+      now
+    )
+  end
+
   def observe(state, %{"pending" => true} = status, now) do
     state
     |> Map.put(:last_wit_check_at, now)
@@ -87,9 +113,29 @@ defmodule MirrorNeuron.Sandbox.WitModelWait do
     |> Map.put(:last_wit_check_at, now)
     |> Map.delete(:wit_pending)
     |> finish(outcome, now)
+    |> resume(now)
   end
 
+  def observe(%{wit_wait: _} = state, {:finished, _}, now), do: resume(state, now)
   def observe(state, _, _), do: state
+
+  defp resume(%{wit_wait: _} = state, now),
+    do: state |> Map.delete(:wit_wait) |> progress("working", %{}, now)
+
+  defp resume(state, _), do: state
+
+  # Runner and guest share one increasing sequence, so neither can replay the other.
+  defp progress(state, status, extra, now) do
+    count = Map.get(state, :host_progress, 0) + 1
+    sequence = count + Map.get(state, :guest_progress, 0)
+    extra = Map.merge(extra, %{"pid" => state.wasm_pid, "progress_sequence" => sequence})
+    payload = Beacons.beacon_payload(state, status, "agent", now, extra)
+    Beacons.emit_beacon_event(state, :agent_beacon, payload)
+
+    state
+    |> Map.merge(%{host_progress: count, sequence: state.sequence + 1})
+    |> Map.update!(:budget, &CommandBudget.observe(&1, :agent_beacon, payload, now))
+  end
 
   defp preparation(state, snapshot, now) do
     previous = state[:wit_preparation]

@@ -24,7 +24,9 @@ counters and repeated wait identities cannot renew it. A bounded model, tool or
 human wait has an immutable deadline, followed by the step's inactivity
 allowance. SDK model requests advertise that wait around inference, after model
 preparation has closed. The inference client's own operation deadline remains
-in force.
+in force. A Wasm step suspends
+while it waits for an approval, so Core reports that wait for it, bounded by the
+request's own expiry.
 
 A missing worker or expired progress fails the attempt. An unavailable ownership
 probe gets one 30-second recheck; repeated uncertainty or an inspector which
