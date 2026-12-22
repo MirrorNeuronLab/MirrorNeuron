@@ -207,4 +207,24 @@ defmodule MirrorNeuron.JobDataTest do
 
     assert File.read!(Path.join(destination, "input.txt")) == "new authoritative data"
   end
+
+  test "a job's database can write its temporary files while a Run starts" do
+    assert {:ok, path} = JobData.initialize("job-live")
+    journal = Path.join(path, "work.sqlite3-journal")
+
+    writer =
+      Task.async(fn ->
+        Stream.repeatedly(fn ->
+          File.write!(journal, "page")
+          File.rm!(journal)
+        end)
+        |> Stream.run()
+      end)
+
+    try do
+      for _ <- 1..2_000, do: assert({:ok, ^path} = JobData.initialize("job-live"))
+    after
+      Task.shutdown(writer, :brutal_kill)
+    end
+  end
 end

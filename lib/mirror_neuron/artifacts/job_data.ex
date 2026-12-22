@@ -263,6 +263,8 @@ defmodule MirrorNeuron.JobData do
       case File.lstat(path) do
         {:ok, %File.Stat{type: :symlink}} -> {:halt, {:error, reason}}
         {:ok, _stat} -> {:cont, :ok}
+        # A running service removes its own files, such as a database journal.
+        {:error, :enoent} when path != root -> {:cont, :ok}
         {:error, reason} -> {:halt, {:error, reason}}
       end
     end)
