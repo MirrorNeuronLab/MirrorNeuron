@@ -96,7 +96,7 @@ defmodule MirrorNeuron.Runner.Native.Context do
   end
 
   # The context engine's address and credential come with the grant to use it.
-  defp bind_context(env, true), do: ContextEnvironment.bind(env)
+  defp bind_context(env, true), do: ContextEnvironment.grant(env)
 
   defp bind_context(env, false),
     do: Map.drop(env, ~w(MN_CONTEXT_ADDR MN_CONTEXT_AUTH_TOKEN))

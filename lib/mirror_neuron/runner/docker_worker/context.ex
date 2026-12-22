@@ -79,15 +79,20 @@ defmodule MirrorNeuron.Runner.DockerWorker.Context do
       "MN_DOCKER_WORKER_CONTAINER_NAME" => sandbox["name"]
     }
 
+    services = sandbox["services"] || %{}
+
     base
     |> Map.merge(MirrorNeuron.ResourceSpec.allocation_env(allocation(config, opts)))
     |> Map.merge(Settings.extra_env(config))
     |> Map.merge(MirrorNeuron.Runner.WorkflowEnvironment.from_options(opts))
     |> Map.put("MN_EXECUTION_NODE", to_string(Node.self()))
-    |> MirrorNeuron.Runner.ContextEnvironment.bind()
+    |> bind_context(services["context"])
     |> MirrorNeuron.Runner.CoreEnvironment.docker_worker(
-      sandbox["services"] || %{},
+      services,
       MirrorNeuron.Grpc.Tokens.auth_token()
     )
   end
+
+  defp bind_context(env, [_ | _]), do: MirrorNeuron.Runner.ContextEnvironment.grant(env)
+  defp bind_context(env, _addresses), do: MirrorNeuron.Runner.ContextEnvironment.bind(env)
 end

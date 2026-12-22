@@ -73,6 +73,19 @@ defmodule MirrorNeuron.Runner.DockerWorkerTest.EnvironmentTest do
              "http://host.openshell.internal:4000/v1"
   end
 
+  test "a grant brings the address of Membrane without a submitted setting", %{state: state} do
+    prepared(state, "Ready", %{"command" => ["true"]})
+    |> update_in(
+      ["sandbox", "services"],
+      &Map.put(&1, "context", ["host.openshell.internal:50052"])
+    )
+    |> environment()
+
+    sent = request(state)["environment"]
+    assert sent["MN_CONTEXT_ADDR"] == "host.openshell.internal:50052"
+    assert sent["MN_CONTEXT_AUTH_TOKEN"] == "context-fixture"
+  end
+
   test "a managed model is prepared by the worker on its first use", %{state: state} do
     parent = self()
 

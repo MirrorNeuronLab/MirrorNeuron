@@ -30,6 +30,15 @@ defmodule MirrorNeuron.Runner.ContextEnvironmentTest do
     end
   end
 
+  test "a policy that opens Membrane needs no submitted setting" do
+    runtime = %{"MN_CONTEXT_ADDR" => "local:50052", "MN_CONTEXT_AUTH_TOKEN" => "fixture"}
+
+    assert ContextEnvironment.grant(%{"OTHER" => "keep"}, runtime) ==
+             Map.put(runtime, "OTHER", "keep")
+
+    assert ContextEnvironment.grant(%{"OTHER" => "keep"}, %{}) == %{"OTHER" => "keep"}
+  end
+
   test "workers without a context binding remain independent" do
     assert ContextEnvironment.bind(%{"OTHER" => "keep"}, %{}) == %{"OTHER" => "keep"}
   end
