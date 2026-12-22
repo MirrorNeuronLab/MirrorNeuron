@@ -55,7 +55,15 @@ else
   ])
 end
 
-unless File.exists?("/opt/mn-sandbox/launcher.mjs"), do: ExUnit.configure(exclude: [:sandbox])
+# Environments that install it (mn_test) set MN_TEST_REQUIRE_SANDBOX=1 so its
+# absence fails instead.
+unless File.exists?("/opt/mn-sandbox/launcher.mjs") do
+  if System.get_env("MN_TEST_REQUIRE_SANDBOX") == "1",
+    do: raise("The sandbox launcher is required (MN_TEST_REQUIRE_SANDBOX=1) but is not installed")
+
+  IO.puts("Excluding :sandbox tests: this host has no /opt/mn-sandbox/launcher.mjs")
+  ExUnit.configure(exclude: [:sandbox])
+end
 
 Code.require_file("support/runtime_case.exs", __DIR__)
 Code.require_file("support/scheduler_case.ex", __DIR__)
