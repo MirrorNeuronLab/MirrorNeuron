@@ -5,7 +5,8 @@ apply only to `MirrorNeuron` Core.
 
 ## Start Here
 
-1. Read `SPEC.md`, then the relevant parts of `README.md` and `CODE_LAYOUT.md`.
+1. Use `CODE_LAYOUT.md` to find the owning module. `SPEC.md` is over 1,500 lines, so
+   search its headings and read the sections for your change.
 2. Read the touched module, adjacent modules, and the closest unit/E2E tests.
 3. Check `git status` and preserve unrelated work.
 4. Confirm the change belongs in Core. Product-specific agents, Python
@@ -103,7 +104,11 @@ Important paths:
 - Runners/sandbox: `runner/`, `execution/`,
   `scheduler/execution_pools/`, and runner and cleanup tests.
 - gRPC: `lib/mirror_neuron/grpc/`, `proto/`, API/gRPC handler tests. Update proto
-  sources and regenerate bindings together when the wire contract changes.
+  sources and regenerate bindings with `scripts/generate_*_proto.sh` when the wire
+  contract changes.
+- `proto/runtime_control.proto` is the source for three copies that must stay
+  byte-identical. The generate script updates the one in `mn-sdk/python`. Copy it
+  yourself to `mn-client-support/proto/` and `mn-sdk/rust/crates/client/proto/`.
 
 ## Change and Verification Workflow
 
@@ -115,7 +120,11 @@ Important paths:
 - Do not hand-edit build artifacts or generated protobuf files without their
   source change/regeneration path.
 
-Run:
+Tests use Redis, a gRPC port and `MN_HOME`. Never run them against a live
+installation: unset any `MN_*` variables your shell exports, then use a disposable
+Redis and the settings in the "Tests" section of `CODE_LAYOUT.md`.
+
+Run one file with `mix test <path>`, then the full set:
 
 ```bash
 mix format --check-formatted
@@ -126,7 +135,6 @@ rg --files scripts -g '*.sh' -0 | xargs -0 -n1 bash -n
 
 Redis-backed and live cluster/OpenShell tests may need external services; keep
 ordinary unit tests deterministic and report unexercised integrations.
-See `CODE_LAYOUT.md` for isolated Redis, Python SDK, and durable flow test setup.
 
 ## Issue-Fixing Policy
 
