@@ -331,7 +331,7 @@ Core image as its base and runs the same streaming usage tests. Configure a
 master key and gateway client credentials before switching the live proxy to
 this image.
 
-See [Federation architecture](https://github.com/MirrorNeuronLab/mn-docs/blob/HEAD/cluster_architecture.md)
+See [Federation guide](https://github.com/MirrorNeuronLab/mn-docs/blob/HEAD/cluster.md)
 and [Model runtime](https://github.com/MirrorNeuronLab/mn-docs/blob/HEAD/model-runtime.md).
 
 ## Get started
