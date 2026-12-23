@@ -1516,7 +1516,10 @@ weights the model owner measures growth across the model and projector. The
 gateway inference budget starts after the owner's preparation lease completes.
 The `workflow-context.query-knowledge` WIT result reports
 `embedding_model_unavailable` when the embedding provider cannot serve the
-request. The guest receives a fixed code without provider response bodies.
+request, and `embedding_input_too_long` when the query exceeds the model's
+input limit. The same query always fails that way, so the guest must shorten it
+rather than retry. The guest receives a fixed code without provider response
+bodies.
 
 A command that links a native skill declares both the digest-pinned component in
 `wit_skills` and the step grant `skill.<skill-name>.<method>`. The linker accepts

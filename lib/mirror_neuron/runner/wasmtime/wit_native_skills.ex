@@ -48,6 +48,10 @@ defmodule MirrorNeuron.Sandbox.WitNativeSkills do
         {:ok, %{"value" => value}} ->
           Jason.encode(value)
 
+        {:ok, %{"error" => "embedding_input_too_long"}}
+        when operation == "workflow-context.query-knowledge" ->
+          {:error, :embedding_input_too_long}
+
         {:ok, %{"error" => "embedding_model_unavailable"}}
         when operation == "workflow-context.query-knowledge" ->
           {:error, :embedding_model_unavailable}

@@ -445,7 +445,7 @@ defmodule MirrorNeuron.Runner.WitServicesTest do
     end
   end
 
-  test "knowledge retrieval exposes only its bounded embedding failure", %{record: record} do
+  test "knowledge retrieval exposes only its bounded embedding failures", %{record: record} do
     key = :native_sdk_grpc_job_response_client
     client = Application.get_env(:mirror_neuron, key)
     target = System.get_env("MN_NATIVE_SDK_GRPC_TARGET")
@@ -473,8 +473,10 @@ defmodule MirrorNeuron.Runner.WitServicesTest do
 
     for {method, error, expected} <- [
           {"query-knowledge", "embedding_model_unavailable", :embedding_model_unavailable},
+          {"query-knowledge", "embedding_input_too_long", :embedding_input_too_long},
           {"query-knowledge", "private provider details", :native_skill_unavailable},
-          {"read-state", "embedding_model_unavailable", :native_skill_unavailable}
+          {"read-state", "embedding_model_unavailable", :native_skill_unavailable},
+          {"read-state", "embedding_input_too_long", :native_skill_unavailable}
         ] do
       Application.put_env(:mirror_neuron, key, fn _, _, _ ->
         {:ok,
