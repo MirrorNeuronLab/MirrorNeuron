@@ -72,7 +72,6 @@ defmodule MirrorNeuron.Resource do
 
   def resource_nodes, do: MirrorNeuron.inspect_nodes()
 
-  def allowed_percentages, do: @allowed_percentages
   def default_limits, do: Map.new(@resource_types, &{&1, 100})
 
   defp put_usable_totals(report) do

@@ -16,9 +16,6 @@ defmodule MirrorNeuron.Runtime.WorkflowRepair.Strategies do
   @fallback_delay_seconds 5
   @signature_limit 300
 
-  def retry_actions, do: @retry_actions
-  def replace_actions, do: @replace_actions
-
   @doc "Stable identity of what a decision would do to this repair's target."
   def key(record, %{"action" => action} = decision) when action in @retry_actions do
     digest([

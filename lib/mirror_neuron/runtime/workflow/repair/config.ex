@@ -22,8 +22,6 @@ defmodule MirrorNeuron.Runtime.WorkflowRepair.Config do
   @hint_bytes_cap 16_384
   @id_pattern ~r/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/
 
-  def actions, do: @actions
-
   @doc "The declared configuration, or nil when auto-fix is absent or disabled."
   def declared(flow) when is_map(flow) do
     case Map.get(flow, "auto_fix") do

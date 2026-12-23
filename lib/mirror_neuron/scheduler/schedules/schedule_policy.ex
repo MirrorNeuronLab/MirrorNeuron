@@ -150,17 +150,6 @@ defmodule MirrorNeuron.Runtime.SchedulePolicy do
       end)
   end
 
-  def dispatch_payload(schedule, event \\ nil) do
-    %{
-      "schedule_id" => Map.get(schedule, "schedule_id"),
-      "schedule_kind" => Map.get(schedule, "kind"),
-      "schedule_name" => Map.get(schedule, "name"),
-      "trigger_event" => event
-    }
-    |> Enum.reject(fn {_key, value} -> is_nil(value) or value == %{} end)
-    |> Map.new()
-  end
-
   def now, do: DateTime.utc_now() |> DateTime.truncate(:millisecond)
 
   defp put_next_run(%{"kind" => "event"} = schedule, _now),

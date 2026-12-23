@@ -74,16 +74,6 @@ defmodule MirrorNeuron.Execution.Profile do
     }
   end
 
-  def eligible_nodes(nil),
-    do: [Node.self() | Node.list()] |> Enum.uniq() |> Enum.map(&to_string/1)
-
-  def eligible_nodes(profile_name) do
-    NodeState.list()
-    |> Enum.filter(&eligible_node?(profile_name, &1))
-    |> Enum.map(&Map.get(&1, "node"))
-    |> Enum.reject(&is_nil/1)
-  end
-
   def eligible_node?(nil, _node_state), do: true
 
   def eligible_node?(profile_name, node_state) when is_map(node_state) do

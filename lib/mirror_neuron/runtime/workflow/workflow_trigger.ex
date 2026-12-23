@@ -17,12 +17,6 @@ defmodule MirrorNeuron.Runtime.WorkflowTrigger do
     "quorum_success" => "quorum_success"
   }
 
-  def supported_rules do
-    @aliases
-    |> Map.values()
-    |> Enum.uniq()
-  end
-
   def normalize(value, opts \\ []) do
     default = Keyword.get(opts, :default, "all_success")
 

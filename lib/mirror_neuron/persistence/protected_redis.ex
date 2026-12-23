@@ -24,9 +24,6 @@ defmodule MirrorNeuron.Persistence.ProtectedRedis do
   def command(channel, args),
     do: call(channel, fn connection -> Redix.command(connection, args, timeout: 1000) end)
 
-  def pipeline(channel, commands),
-    do: call(channel, fn connection -> Redix.pipeline(connection, commands, timeout: 1000) end)
-
   def barrier(channel) do
     replicas = MirrorNeuron.Config.integer("MN_REDIS_WAIT_REPLICAS", :redis_wait_replicas)
 

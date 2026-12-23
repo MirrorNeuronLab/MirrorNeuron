@@ -12,8 +12,6 @@ defmodule MirrorNeuron.AgentRegistry do
     "module" => Builtins.Module
   }
 
-  def supported_types, do: Map.keys(@builtins)
-
   def supported_type?(type), do: Map.has_key?(@builtins, type)
 
   def fetch(type) do

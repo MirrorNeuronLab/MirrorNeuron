@@ -14,11 +14,6 @@ defmodule MirrorNeuron.ModelServices do
   defdelegate advertise_env_models(), to: Advertisement
   defdelegate advertise_env_models(node_name), to: Advertisement
   defdelegate advertise_env_models(node_name, env), to: Advertisement
-  defdelegate advertise_models(model_refs), to: Advertisement
-  defdelegate advertise_models(model_refs, node_name), to: Advertisement
-  defdelegate advertise_models(model_refs, node_name, env), to: Advertisement
-  defdelegate persist_node_runtime_model(model_ref), to: Advertisement
-  defdelegate persist_node_runtime_model(model_ref, env), to: Advertisement
   defdelegate prepare_runtime_model_on_node(node_name, attrs), to: Commands
   defdelegate prepare_runtime_model_on_node(node_name, attrs, timeout), to: Commands
   defdelegate sync_litellm_gateway_on_node(node_name, attrs), to: Commands

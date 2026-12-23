@@ -56,17 +56,6 @@ defmodule MirrorNeuron.ModelServices.Advertisement do
   end
 
   @doc false
-  def advertise_models(_model_refs, node_name \\ Node.self(), env \\ System.get_env())
-      when is_map(env) do
-    node_name = advertised_node_name(node_name, env)
-    services = service_instances_for_env(env, node_name)
-    Registration.register_model_services(services, node_name)
-  end
-
-  @doc false
-  def persist_node_runtime_model(_model_ref, _env \\ System.get_env()), do: :ok
-
-  @doc false
   def advertised_node_name(node_name \\ Node.self(), env \\ System.get_env()) when is_map(env) do
     cond do
       explicit = Values.normalized_env(env, @model_service_node_env) ->

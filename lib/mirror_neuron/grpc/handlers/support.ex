@@ -6,8 +6,6 @@ defmodule MirrorNeuron.Grpc.Handlers.Support do
 
   @interface_version 1
 
-  def interface_version, do: @interface_version
-
   def require_interface_version!(%{version: @interface_version}), do: :ok
 
   def require_interface_version!(request) do
@@ -131,16 +129,6 @@ defmodule MirrorNeuron.Grpc.Handlers.Support do
     raise GRPC.RPCError,
       status: runtime_error_status(reason),
       message: MirrorNeuron.Runtime.error_message(reason)
-  end
-
-  def backup_error_status(reason) do
-    text = inspect(reason)
-
-    cond do
-      String.contains?(text, "not found") -> GRPC.Status.not_found()
-      String.contains?(text, "must be paused") -> GRPC.Status.failed_precondition()
-      true -> GRPC.Status.invalid_argument()
-    end
   end
 
   defp cleanup_archived_request_bundle(tmp_dir) do

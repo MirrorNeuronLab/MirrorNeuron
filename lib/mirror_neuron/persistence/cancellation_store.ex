@@ -513,13 +513,6 @@ defmodule MirrorNeuron.Persistence.CancellationStore do
     end
   end
 
-  def pending?(job_id) do
-    case fetch(job_id) do
-      {:ok, %{"status" => "pending"}} -> true
-      _ -> false
-    end
-  end
-
   def clearable?(job_id) do
     case fetch(job_id) do
       {:ok, %{"status" => status}} -> status in @clearable_statuses

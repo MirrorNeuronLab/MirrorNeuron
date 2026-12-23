@@ -26,8 +26,6 @@ defmodule MirrorNeuron.Artifacts.Registry do
 
   def register_blob_ref(_ref), do: {:error, :invalid_blob_ref}
 
-  def resolve(sha256), do: RedisStore.fetch_blob_ref(sha256)
-
   def local_location(ref) do
     sha256 = Map.get(ref, "sha256")
 

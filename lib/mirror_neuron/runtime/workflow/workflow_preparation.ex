@@ -4,15 +4,6 @@ defmodule MirrorNeuron.Runtime.WorkflowPreparation do
   # Each owner declares a bounded allowance. Measured WIT weight downloads use it for inactivity.
   @max_timeout_ms 86_400_000
   @max_preparations 1_024
-  @events [
-    "runtime_model_wait_started",
-    "runtime_model_wait_finished",
-    "runtime_preparation_started",
-    "runtime_preparation_progress",
-    "runtime_preparation_finished"
-  ]
-
-  def event?(type), do: type in @events
 
   def on_event(state, step_id, agent_id, type, payload, now) do
     step = state["steps"][step_id]

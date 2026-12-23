@@ -45,13 +45,6 @@ defmodule MirrorNeuron.Grpc.Validation do
     end
   end
 
-  def required_string(value, field) when is_binary(value) do
-    value = String.trim(value)
-    if value == "", do: {:error, "#{field} is required"}, else: {:ok, value}
-  end
-
-  def required_string(_value, field), do: {:error, "#{field} is required"}
-
   def optional_string(value) when is_binary(value) do
     value = String.trim(value)
     if value == "", do: nil, else: value
@@ -59,9 +52,6 @@ defmodule MirrorNeuron.Grpc.Validation do
 
   def optional_string(value) when is_nil(value), do: nil
   def optional_string(value), do: value |> to_string() |> optional_string()
-
-  def positive_integer(value, _default) when is_integer(value) and value > 0, do: value
-  def positive_integer(_value, default), do: default
 
   def safe_payload_path(payloads_dir, path) when is_binary(path) do
     payloads_root = Path.expand(payloads_dir)

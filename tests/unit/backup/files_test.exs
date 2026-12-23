@@ -30,6 +30,23 @@ defmodule MirrorNeuron.Backup.FilesTest do
     end
   end
 
+  test "restores a read-only folder with its files and removes it afterwards", %{root: root} do
+    source = Path.join(root, "source")
+    File.mkdir_p!(Path.join(source, "sealed/inner"))
+    File.write!(Path.join(source, "sealed/inner/file"), "kept")
+    for name <- ["sealed/inner", "sealed"], do: File.chmod!(Path.join(source, name), 0o555)
+    entries = Files.tree(source, "bundle")
+    target = Path.join(root, "target")
+    File.mkdir_p!(target)
+    on_exit(fn -> Enum.each([source, target], &Files.remove/1) end)
+
+    assert :ok = Files.receive!(Files.chunks(entries), target)
+    assert :ok = Files.verify!(target, Files.inventory(entries))
+    assert File.read!(Path.join(target, "bundle/sealed/inner/file")) == "kept"
+    assert {:ok, _} = Files.remove(target)
+    refute File.exists?(target)
+  end
+
   test "rejects traversal, symlinks, duplicate paths, and incomplete streams", %{root: root} do
     for name <- ["../x", "/x", "C:/x", "a\\x", "a//x", "a/./x"] do
       assert_raise ArgumentError, fn -> Files.safe_path!(root, name) end

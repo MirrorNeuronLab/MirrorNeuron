@@ -23,8 +23,6 @@ defmodule MirrorNeuron.AgentTemplates do
 
   def default_type, do: "generic"
 
-  def supported_types, do: Map.keys(@templates)
-
   def supported_type?(type) do
     type
     |> canonical_type()

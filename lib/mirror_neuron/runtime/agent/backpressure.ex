@@ -94,7 +94,6 @@ defmodule MirrorNeuron.Runtime.Backpressure do
   defp previous_backpressure?(%{backpressure: true}), do: true
   defp previous_backpressure?(_), do: false
 
-  def saturated?(snapshot), do: Map.get(snapshot, "status") == "saturated"
   def pressured?(snapshot), do: Map.get(snapshot, "backpressure") == true
 
   def retry_later_reason(snapshot, extra \\ %{}) do

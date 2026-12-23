@@ -61,8 +61,6 @@ defmodule MirrorNeuron.Cluster.JoinClaim do
     Path.join(mn_home(), @claim_file)
   end
 
-  def pending_ttl_ms, do: @pending_ttl_ms
-
   defp reserve_claim(owner, attrs, now) do
     case read_claim() do
       {:ok, claim} ->

@@ -222,13 +222,6 @@ defmodule MirrorNeuron.Config.Schema do
     Path.join(value!(spec_by_env("MN_HOME")), "job-data")
   end
 
-  def sensitive?(env_name) do
-    case spec_by_env(env_name) do
-      %{sensitive?: true} -> true
-      _ -> false
-    end
-  end
-
   defp spec(env, key, type, opts \\ []) do
     %{
       env: env,

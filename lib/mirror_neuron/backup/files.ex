@@ -107,8 +107,10 @@ defmodule MirrorNeuron.Backup.Files do
   # Receiver writes only inside a fresh private directory. It accepts ordered
   # files, rejects repeated/case-colliding names, and bounds both disk and RAM.
   def receive!(chunks, root) do
+    initial = %{current: nil, seen: MapSet.new(), bytes: 0, folders: []}
+
     final =
-      Enum.reduce(chunks, %{current: nil, seen: MapSet.new(), bytes: 0}, fn chunk, state ->
+      Enum.reduce(chunks, initial, fn chunk, state ->
         if chunk.version != 1 or byte_size(chunk.data) > @chunk_bytes,
           do: raise(ArgumentError, "invalid backup chunk")
 
@@ -142,12 +144,36 @@ defmodule MirrorNeuron.Backup.Files do
           end
 
         if chunk.data != "", do: File.write!(destination, chunk.data, [:append])
-        if chunk.eof, do: File.chmod!(destination, Bitwise.band(chunk.mode, 0o777))
-        %{current: if(chunk.eof, do: nil, else: chunk.path), seen: seen, bytes: bytes}
+        mode = Bitwise.band(chunk.mode, 0o777)
+        if chunk.eof and not chunk.directory, do: File.chmod!(destination, mode)
+
+        folders =
+          if chunk.directory, do: [{destination, mode} | state.folders], else: state.folders
+
+        current = if chunk.eof, do: nil, else: chunk.path
+        %{current: current, seen: seen, bytes: bytes, folders: folders}
       end)
 
     if final.current, do: raise(ArgumentError, "incomplete backup stream")
-    :ok
+
+    # A read-only folder blocks its own files, so set folder modes last, children first.
+    final.folders
+    |> Enum.sort_by(fn {path, _mode} -> path |> Path.split() |> length() end, :desc)
+    |> Enum.each(fn {path, mode} -> File.chmod!(path, mode) end)
+  end
+
+  @doc "Remove a received tree, including folders restored as read-only."
+  def remove(root) do
+    make_removable(root)
+    File.rm_rf(root)
+  end
+
+  defp make_removable(path) do
+    with {:ok, %{type: :directory}} <- File.lstat(path),
+         :ok <- File.chmod(path, 0o700),
+         {:ok, names} <- File.ls(path) do
+      Enum.each(names, &make_removable(Path.join(path, &1)))
+    end
   end
 
   def verify!(root, inventory) when is_map(inventory) do

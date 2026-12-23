@@ -309,7 +309,7 @@ defmodule MirrorNeuron.Backup.DurableJob do
     try do
       callback.(temp)
     after
-      File.rm_rf(temp)
+      Files.remove(temp)
     end
   end
 end

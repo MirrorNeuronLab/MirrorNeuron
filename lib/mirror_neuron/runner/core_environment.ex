@@ -44,9 +44,6 @@ defmodule MirrorNeuron.Runner.CoreEnvironment do
     |> Map.merge(Map.new(@withheld, &{&1, nil}))
   end
 
-  # A sandbox inherits nothing from Core, so leaving a name out is enough.
-  def sandbox_worker(environment), do: environment |> Map.new() |> Map.drop(@withheld)
-
   # A sandbox can't use the names of the runtime network. Its stamp has the
   # addresses that its policy opens. These belong to the node that runs it, and
   # so never come from a saved definition.

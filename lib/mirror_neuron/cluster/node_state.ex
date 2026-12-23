@@ -9,7 +9,6 @@ defmodule MirrorNeuron.Cluster.NodeState do
 
   @active_statuses ["healthy", "joining"]
   @operator_statuses ["maintenance", "draining"]
-  @inactive_statuses ["disconnected", "maintenance", "draining", "offline", "quarantined"]
   @runtime_status_domains ["jobs", "models", "hardware"]
 
   def mark(node, status, attrs \\ %{}) do
@@ -100,7 +99,6 @@ defmodule MirrorNeuron.Cluster.NodeState do
   def fetch(node), do: store().fetch_node_state(to_string(node))
 
   def active?(node), do: status(node) in @active_statuses
-  def inactive?(node), do: status(node) in @inactive_statuses
 
   def schedulable?(node) do
     case fetch(node) do
