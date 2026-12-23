@@ -271,7 +271,11 @@ for dependencies are retried without running the handler.
 Each deferred delivery retains its own retry deadline. Reclaiming or acknowledging
 one delivery cannot postpone other pending retries until the normal lease scan.
 Generated step sources and declared stream or collector entry agents admit every
-upstream delivery into the same owning attempt. A direct collector opts in with
+upstream delivery into the same owning attempt. An upstream step may be one worker
+without a step sink; the source then identifies the delivery by its workflow step
+or sending node. A root worker with `stage_run_inputs: true` stores the run inputs
+as an artifact, so that later step sources can resolve them.
+A direct collector opts in with
 `workflow_complete_step: false`; ordinary single-delivery workers retain their
 message-specific attempt fence. This permission belongs only
 to those declared entry agents; other handlers cannot borrow a different

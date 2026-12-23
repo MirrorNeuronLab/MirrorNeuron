@@ -87,10 +87,12 @@ defmodule MirrorNeuron.Runner.Native.Context do
   # Core's bridge to a host worker uses Core's own home and loopback address.
   def isolated_env(env, :bridge, _base_dir), do: env
 
+  # The sandbox opens Core, but not the host service that loads models. The SDK
+  # reads this variable to send a step's model preparation through Core.
   def isolated_env(env, {:sandbox, spec}, base_dir) do
     env
     |> Map.new()
-    |> Map.put("HOME", base_dir)
+    |> Map.merge(%{"HOME" => base_dir, "MN_CORE_SANDBOX_WORKER" => "1"})
     |> bind_context("${service:context}" in spec.template["network"]["allowedDomains"])
     |> Enum.to_list()
   end

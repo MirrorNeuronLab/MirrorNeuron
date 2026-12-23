@@ -566,6 +566,8 @@ distinct keys. The original ledger key is available as
 `MN_WORKFLOW_STEP_IDEMPOTENCY_KEY`. New logical steps receive their own attempt
 through normal ledger admission.
 Generated step sources collect multiple upstream deliveries under one attempt.
+An upstream step can be a single worker with no step sink of its own; the source
+then identifies the delivery by its workflow step or sending node.
 Child-workflow workers keep the child instance's attempt across source, worker,
 join and sink boundaries; the template identity does not replace the instance.
 
