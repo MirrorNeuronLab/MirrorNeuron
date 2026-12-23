@@ -907,6 +907,36 @@ mix test --no-start tests/unit/runtime/workflow/child_workflow_test.exs \
   tests/unit/runtime/workflow/dynamic tests/unit/runtime/workflow/ledger
 ```
 
+## Workflow repair
+
+`flow.auto_fix` is optional and off unless `enabled` is `true`. When a required step
+fails after its own retries, Core holds it in `repairing` and starts the admitted
+advisor. Core applies one validated decision: retry now or after a bounded delay,
+retry with a hint, replace the step with one admitted template or a chain of them,
+skip, or abort.
+
+- Core never chooses a repair. It applies the advisor's decision or, when the advisor
+  gives none that is valid, the first usable action of the declared `fallback` order.
+- A repair's outcome is recorded. A strategy that failed for a step is refused if it
+  is proposed again, so repair cannot loop on one approach.
+- A template that no step lists as a substitute is a helper. It can only be an earlier
+  step of a chain, which must end with a substitute for the failed step.
+- A refused decision fails the advisor's attempt. Its next attempt reads the reason in
+  `step_input.rejected_decision`.
+- Limits per run, per original step and per elapsed time always apply. Limits come from
+  the manifest; only the history is restored state.
+- Replacement steps take over the failed step's inputs, trigger rule and consumers.
+- Restoring a checkpoint closes an unfinished advisor and runs the held step again.
+- A rejected `workflow_graph_patch` adds `_mn_patch_rejection` (`patch_id`, `reason`,
+  `graph_revision`) to the controller's next attempt.
+
+Deploy this runtime together with the SDK that compiles and runs the advisor.
+
+```bash
+mix test --no-start tests/unit/runtime/workflow/repair
+mix test tests/e2e/runtime/auto_fix_test.exs
+```
+
 ## Retired working-index lifecycle
 
 Jobs with `required_context_engine: true` check the current Membrane endpoint

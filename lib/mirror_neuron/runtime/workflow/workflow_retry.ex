@@ -1,6 +1,7 @@
 defmodule MirrorNeuron.Runtime.WorkflowRetry do
   @moduledoc "Restoration of verified logical workflow boundaries, never process snapshots."
   alias MirrorNeuron.Artifacts.StagedArtifact
+  alias MirrorNeuron.Runtime.WorkflowRepair
 
   def restore(ledger, now, nodes \\ [])
 
@@ -12,6 +13,9 @@ defmodule MirrorNeuron.Runtime.WorkflowRetry do
       steps =
         Map.new(steps, fn {id, step} ->
           cond do
+            WorkflowRepair.advisor?(step) ->
+              {id, WorkflowRepair.retire_advisor(step, now)}
+
             preserved_step?(step) ->
               {id, step}
 
@@ -35,6 +39,7 @@ defmodule MirrorNeuron.Runtime.WorkflowRetry do
       else
         {:ok,
          ledger
+         |> WorkflowRepair.interrupt_requests(now)
          |> Map.merge(%{
            "status" => "running",
            "paused_at" => nil,
@@ -72,7 +77,7 @@ defmodule MirrorNeuron.Runtime.WorkflowRetry do
         is_map(step) and step["id"] == id and
           is_integer(step["attempt_count"] || 0) and (step["attempt_count"] || 0) >= 0 and
           is_list(step["needs"] || []) and
-          step["status"] in ~w(pending ready blocked queued running retry_wait waiting failed timed_out cancelled completed partial skipped)
+          step["status"] in ~w(pending ready blocked queued running retry_wait repairing waiting failed timed_out cancelled completed partial skipped)
       end) and is_map(ledger["child_workflows"] || %{})
   end
 
@@ -91,7 +96,10 @@ defmodule MirrorNeuron.Runtime.WorkflowRetry do
     output["reason"] != "trigger rule cannot be satisfied"
   end
 
-  defp preserved_step?(step), do: step["status"] in ~w(completed partial)
+  # An advisor belongs to one failure. The restored step runs again and asks
+  # for a new advisor if it still fails.
+  defp preserved_step?(step),
+    do: step["status"] in ~w(completed partial) or WorkflowRepair.advisor?(step)
 
   defp select(ledger, predicate) do
     Enum.filter(Map.get(ledger, "step_order", []), fn id -> predicate.(ledger["steps"][id]) end)

@@ -183,7 +183,7 @@ defmodule MirrorNeuron.Runtime.WorkflowLedger.Attempts do
           {:advisor_failed, state, events, actions} ->
             {state, events, actions}
 
-          {:exhausted, events} ->
+          {:exhausted, state, events} ->
             {state, failure_events, actions} =
               fail_terminally(state, step, reason, error, failure, now)
 

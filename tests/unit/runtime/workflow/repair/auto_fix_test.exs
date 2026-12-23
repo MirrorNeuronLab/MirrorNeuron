@@ -1,93 +1,9 @@
 defmodule MirrorNeuron.Runtime.WorkflowRepair.AutoFixTest do
-  use ExUnit.Case, async: true
+  use MirrorNeuron.AutoFixCase, async: true
 
   alias MirrorNeuron.Manifest
-  alias MirrorNeuron.Message
   alias MirrorNeuron.Runtime.WorkflowLedger
   alias MirrorNeuron.Runtime.WorkflowRepair
-
-  @t0 "2026-12-15T10:00:00.000Z"
-
-  defp ts(seconds), do: "2026-12-15T10:00:#{String.pad_leading(to_string(seconds), 2, "0")}.000Z"
-
-  defp flow(overrides \\ %{}) do
-    %{
-      "mode" => "static_dag",
-      "steps" => [
-        %{"id" => "fetch", "run" => "fetch", "control" => %{"retry" => %{"max_attempts" => 1}}},
-        %{"id" => "report", "run" => "report"}
-      ],
-      "graph" => %{
-        "edges" => [
-          %{"id" => "fetch_to_report", "from" => "fetch", "to" => "report", "accepts" => ["done"]}
-        ]
-      },
-      "auto_fix" =>
-        Map.merge(
-          %{
-            "enabled" => true,
-            "advisor" => "mn_auto_fix_advisor",
-            "actions" => ["retry", "retry_with_hint", "substitute", "skip", "abort"],
-            "substitutes" => %{"fetch" => ["fetch_cached"]},
-            "descriptions" => %{"fetch" => %{"label" => "Fetch", "goal" => "Download sources."}},
-            "templates" => %{
-              "mn_auto_fix_advisor" => %{"run" => "advisor_worker", "label" => "Auto-fix advisor"},
-              "fetch_cached" => %{"run" => "cached_worker", "label" => "Cached fetch"}
-            }
-          },
-          overrides
-        )
-    }
-  end
-
-  defp nodes do
-    for id <- ~w(fetch report advisor_worker cached_worker), do: %{node_id: id, config: %{}}
-  end
-
-  defp running(overrides) do
-    {state, []} =
-      %Manifest{flow: flow(overrides)}
-      |> WorkflowLedger.new(nodes())
-      |> WorkflowLedger.job_running()
-
-    state
-  end
-
-  defp start_fetch(state, at \\ @t0) do
-    message = Message.new("job", "runtime", "fetch", "start", %{"query" => "q"})
-    decorated = WorkflowLedger.decorate_message(state, "fetch", message)
-    {state, [_started]} = WorkflowLedger.on_message_received(state, "fetch", decorated, at)
-    state
-  end
-
-  defp fail_fetch(state, at \\ ts(1)) do
-    WorkflowLedger.on_agent_failed(state, "fetch", "connection reset by peer", at)
-  end
-
-  defp start_advisor(state, advisor_id, at \\ ts(2)) do
-    advisor = get_in(state, ["steps", advisor_id])
-    message = advisor["last_message"]
-    {state, _events} = WorkflowLedger.on_message_received(state, "advisor_worker", message, at)
-    state
-  end
-
-  defp decide(state, advisor_id, decision, at \\ ts(3)) do
-    attempt_id = get_in(state, ["steps", advisor_id, "current_attempt", "attempt_id"])
-
-    WorkflowLedger.on_agent_event(
-      state,
-      "advisor_worker",
-      :workflow_auto_fix_decision,
-      Map.merge(%{"step_id" => advisor_id, "attempt_id" => attempt_id}, decision),
-      at
-    )
-  end
-
-  defp repairing(overrides \\ %{}) do
-    state = running(overrides) |> start_fetch()
-    {state, events, actions} = fail_fetch(state)
-    {state, events, actions}
-  end
 
   test "a terminal failure holds the step and starts the admitted advisor instead of failing" do
     {state, events, actions} = repairing()
@@ -312,7 +228,7 @@ defmodule MirrorNeuron.Runtime.WorkflowRepair.AutoFixTest do
         flow(%{
           "actions" => ["retry", "rewrite_code"],
           "substitutes" => %{"fetch" => ["missing"], "ghost" => ["fetch_cached"]},
-          "max_repairs" => 99
+          "max_repairs" => 101
         }),
         ~w(fetch report advisor_worker cached_worker)
       )

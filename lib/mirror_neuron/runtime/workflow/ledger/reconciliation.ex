@@ -15,6 +15,7 @@ defmodule MirrorNeuron.Runtime.WorkflowLedger.Reconciliation do
   alias MirrorNeuron.Runtime.WorkflowLedger.Values
   alias MirrorNeuron.Runtime.WorkflowMessage
   alias MirrorNeuron.Runtime.WorkflowPreparation
+  alias MirrorNeuron.Runtime.WorkflowRepair.Records
   alias MirrorNeuron.Runtime.WorkflowSupervision
 
   def reconcile(state, now \\ Runtime.timestamp()) do
@@ -324,6 +325,10 @@ defmodule MirrorNeuron.Runtime.WorkflowLedger.Reconciliation do
     end
   end
 
+  # Consumers name the step that the blueprint declared, not its replacement.
+  defp put_replaced_step(parent, nil), do: parent
+  defp put_replaced_step(parent, original), do: Map.put(parent, "replaces", original)
+
   defp synthetic_trigger_message(state, step, now) do
     parents =
       state
@@ -338,6 +343,7 @@ defmodule MirrorNeuron.Runtime.WorkflowLedger.Reconciliation do
           "output" => Snapshots.step_output(parent),
           "edge_id" => Map.get(edge, "id")
         }
+        |> put_replaced_step(Records.stands_in_for(state, parent))
       end)
 
     step_metadata =

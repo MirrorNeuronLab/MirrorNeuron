@@ -7,12 +7,17 @@ defmodule MirrorNeuron.Runtime.WorkflowRepair.Config do
   Core only instantiates those templates within the declared bounds.
   """
 
-  @actions ["retry", "retry_with_hint", "substitute", "skip", "abort"]
+  @actions ["retry", "retry_with_hint", "substitute", "replan", "skip", "abort"]
   @default_actions ["retry", "retry_with_hint", "substitute", "abort"]
+  @fallback_actions ["retry", "substitute", "skip"]
   @default_max_repairs 3
-  @max_repairs_cap 20
+  @max_repairs_cap 100
   @default_max_repairs_per_step 1
-  @max_repairs_per_step_cap 5
+  @max_repairs_per_step_cap 20
+  @default_plan_steps 3
+  @plan_steps_cap 8
+  @delay_seconds_cap 86_400
+  @elapsed_seconds_cap 30 * 86_400
   @default_hint_bytes 4_096
   @hint_bytes_cap 16_384
   @id_pattern ~r/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/
@@ -59,6 +64,12 @@ defmodule MirrorNeuron.Runtime.WorkflowRepair.Config do
             ),
           "max_hint_bytes" =>
             bounded(auto_fix["max_hint_bytes"], @default_hint_bytes, @hint_bytes_cap),
+          "max_plan_steps" =>
+            bounded(auto_fix["max_plan_steps"], @default_plan_steps, @plan_steps_cap),
+          "max_delay_seconds" => bounded(auto_fix["max_delay_seconds"], 0, @delay_seconds_cap),
+          "max_elapsed_seconds" =>
+            bounded(auto_fix["max_elapsed_seconds"], nil, @elapsed_seconds_cap),
+          "fallback" => optional_string_list(auto_fix["fallback"]) || [],
           "steps" => optional_string_list(auto_fix["steps"]),
           "actions" => actions_value(auto_fix["actions"]),
           "substitutes" => substitutes_value(auto_fix["substitutes"]),
@@ -118,6 +129,7 @@ defmodule MirrorNeuron.Runtime.WorkflowRepair.Config do
     )
     |> Kernel.++(template_errors(templates, step_ids, dynamic_ids, node_ids))
     |> Kernel.++(action_errors(auto_fix["actions"]))
+    |> Kernel.++(fallback_errors(auto_fix["fallback"], auto_fix["actions"]))
     |> Kernel.++(step_errors(auto_fix["steps"], step_ids))
     |> Kernel.++(substitute_errors(auto_fix["substitutes"], step_ids, template_ids, advisor))
     |> Kernel.++(limit_errors(auto_fix))
@@ -162,6 +174,26 @@ defmodule MirrorNeuron.Runtime.WorkflowRepair.Config do
 
   defp action_errors(_actions), do: ["auto_fix.actions must be a list"]
 
+  defp fallback_errors(nil, _actions), do: []
+
+  defp fallback_errors(fallback, actions) when is_list(fallback) do
+    fallback = Enum.map(fallback, &to_string/1)
+    unsupported = fallback -- @fallback_actions
+    undeclared = Enum.reject(fallback -- unsupported, &(&1 in actions_value(actions)))
+
+    []
+    |> error(
+      unsupported != [],
+      "auto_fix.fallback contains unsupported actions #{Enum.join(unsupported, ", ")}"
+    )
+    |> error(
+      undeclared != [],
+      "auto_fix.fallback actions #{Enum.join(undeclared, ", ")} must also be in auto_fix.actions"
+    )
+  end
+
+  defp fallback_errors(_fallback, _actions), do: ["auto_fix.fallback must be a list"]
+
   defp step_errors(nil, _step_ids), do: []
 
   defp step_errors(steps, step_ids) when is_list(steps) do
@@ -199,15 +231,18 @@ defmodule MirrorNeuron.Runtime.WorkflowRepair.Config do
 
   defp limit_errors(auto_fix) do
     [
-      {"max_repairs", @max_repairs_cap},
-      {"max_repairs_per_step", @max_repairs_per_step_cap},
-      {"max_hint_bytes", @hint_bytes_cap}
+      {"max_repairs", 1, @max_repairs_cap},
+      {"max_repairs_per_step", 1, @max_repairs_per_step_cap},
+      {"max_hint_bytes", 1, @hint_bytes_cap},
+      {"max_plan_steps", 1, @plan_steps_cap},
+      {"max_delay_seconds", 0, @delay_seconds_cap},
+      {"max_elapsed_seconds", 1, @elapsed_seconds_cap}
     ]
-    |> Enum.flat_map(fn {key, cap} ->
+    |> Enum.flat_map(fn {key, least, cap} ->
       case Map.get(auto_fix, key) do
         nil -> []
-        value when is_integer(value) and value >= 1 and value <= cap -> []
-        _ -> ["auto_fix.#{key} must be an integer from 1 to #{cap}"]
+        value when is_integer(value) and value >= least and value <= cap -> []
+        _ -> ["auto_fix.#{key} must be an integer from #{least} to #{cap}"]
       end
     end)
   end

@@ -74,7 +74,44 @@ defmodule MirrorNeuron.Runtime.WorkflowRepair.Records do
 
   def substitutes_for(config, root), do: Map.get(config["substitutes"], root, [])
 
+  @doc """
+  Templates that a new plan for this step may use: the helpers, then the step's
+  substitutes. A plan ends with a substitute, so a step without one has no plan.
+  """
+  def plan_templates_for(config, root) do
+    case substitutes_for(config, root) do
+      [] -> []
+      substitutes -> helpers(config) ++ substitutes
+    end
+  end
+
+  @doc """
+  Admitted templates that no step lists as a substitute. A helper prepares input
+  for a later plan step and can never stand in for a step by itself.
+  """
+  def helpers(config) do
+    listed = config["substitutes"] |> Map.values() |> List.flatten()
+    Enum.sort(Map.keys(config["templates"]) -- [config["advisor"] | listed])
+  end
+
   def root_id(step), do: step["auto_fix_root"] || step["id"]
+
+  @doc """
+  The original step whose output this step provides after a repair, or nil. In a
+  plan only the last step stands in for the original one.
+  """
+  def stands_in_for(state, %{"auto_fix_root" => root, "id" => id}) when root != id do
+    if last_replacement(state, root) == id, do: root
+  end
+
+  def stands_in_for(_state, _step), do: nil
+
+  defp last_replacement(state, id) do
+    case State.get_step(state, id) do
+      %{"replaced_by" => next} when is_binary(next) -> last_replacement(state, next)
+      _step -> id
+    end
+  end
 
   def repairs(state), do: get_in(state, ["auto_fix", "repairs"]) || []
 

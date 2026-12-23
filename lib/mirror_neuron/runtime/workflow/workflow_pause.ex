@@ -29,11 +29,21 @@ defmodule MirrorNeuron.Runtime.WorkflowPause do
           {id, if(step["status"] in @active, do: shift_step(step, elapsed), else: step)}
         end)
       end)
+      |> shift_repair_window(elapsed)
       |> Map.delete("paused_at")
     else
       _ -> Map.delete(state, "paused_at")
     end
   end
+
+  # Time spent paused does not use up the auto-fix window.
+  defp shift_repair_window(
+         %{"auto_fix" => %{"window_started_at" => _} = config} = state,
+         elapsed
+       ),
+       do: Map.put(state, "auto_fix", shift_clocks(config, elapsed, ["window_started_at"]))
+
+  defp shift_repair_window(state, _elapsed), do: state
 
   defp shift_step(step, elapsed) do
     step = shift_clocks(step, elapsed)
@@ -47,8 +57,8 @@ defmodule MirrorNeuron.Runtime.WorkflowPause do
     end
   end
 
-  defp shift_clocks(value, elapsed) do
-    Enum.reduce(@clocks, value, fn key, acc ->
+  defp shift_clocks(value, elapsed, clocks \\ @clocks) do
+    Enum.reduce(clocks, value, fn key, acc ->
       case Map.get(acc, key) do
         timestamp when is_binary(timestamp) ->
           case DateTime.from_iso8601(timestamp) do

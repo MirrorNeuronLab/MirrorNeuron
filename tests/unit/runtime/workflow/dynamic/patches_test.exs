@@ -130,6 +130,36 @@ defmodule MirrorNeuron.Runtime.DynamicWorkflow.PatchesTest do
     assert Enum.any?(state["edges"], &(&1["id"] == "inspect_to_report"))
   end
 
+  test "the controller's next attempt reads why its patch was rejected" do
+    state = running_state("replace_path")
+    state = put_in(state, ["steps", "inspect", "max_attempts"], 2)
+    {state, _message} = start_controller(state)
+
+    patch = %{
+      "patch_id" => "stale",
+      "base_revision" => 9,
+      "region_id" => "research_followups",
+      "operations" => [%{"op" => "remove_edge", "id" => "inspect_to_report"}]
+    }
+
+    {state, _events, []} =
+      WorkflowLedger.on_agent_event(
+        state,
+        "inspect",
+        :workflow_graph_patch,
+        patch,
+        "2026-07-29T10:00:01.000Z"
+      )
+
+    {_state, _events, [{:redeliver, "inspect", "inspect", retry}]} =
+      WorkflowLedger.reconcile(state, "2026-07-29T10:00:05.000Z")
+
+    assert %{"patch_id" => "stale", "graph_revision" => 0, "reason" => reason} =
+             retry["body"]["_mn_patch_rejection"]
+
+    assert reason =~ "revision"
+  end
+
   test "treats an exact duplicate patch id as a successful no-op" do
     state = running_state("replace_path")
     {state, _message} = start_controller(state)

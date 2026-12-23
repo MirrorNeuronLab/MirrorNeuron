@@ -1,7 +1,8 @@
 defmodule MirrorNeuron.Runtime.WorkflowRepair.Decision do
   @moduledoc false
-  # Validates one advisor decision and applies it: retry, retry with a hint,
-  # substitute an admitted template, skip, or abort.
+  # Validates one advisor or fallback decision and applies it: retry now or
+  # later, retry with a hint, replace the step with admitted templates, skip,
+  # or abort.
 
   import MirrorNeuron.Runtime.WorkflowRepair.Records
 
@@ -9,16 +10,16 @@ defmodule MirrorNeuron.Runtime.WorkflowRepair.Decision do
   alias MirrorNeuron.Runtime.WorkflowLedger.Events
   alias MirrorNeuron.Runtime.WorkflowLedger.Resolution
   alias MirrorNeuron.Runtime.WorkflowLedger.State
-
-  @region_id "auto_fix"
-  @original_input_limit 32 * 1024
+  alias MirrorNeuron.Runtime.WorkflowLedger.Values
+  alias MirrorNeuron.Runtime.WorkflowRepair.Replacement
+  alias MirrorNeuron.Runtime.WorkflowRepair.Strategies
 
   def apply_decision(state, advisor, payload, now) when is_map(payload) do
     with {:ok, record} <- active_record(state, advisor),
          target when is_map(target) <- State.get_step(state, record["target"]),
          :ok <- ensure_repairing(target),
          {:ok, decision} <- normalize_decision(state, record, payload) do
-      apply_action(state, record, target, decision, now)
+      apply_action(state, record, target, Map.put(decision, "decided_by", "advisor"), now)
     else
       {:error, reason} -> reject(state, advisor, reason, now)
       _ -> reject(state, advisor, "auto-fix target is no longer repairing", now)
@@ -27,6 +28,24 @@ defmodule MirrorNeuron.Runtime.WorkflowRepair.Decision do
 
   def apply_decision(state, advisor, _payload, now),
     do: reject(state, advisor, "auto-fix decision must be an object", now)
+
+  @doc """
+  Ends a repair whose advisor produced no usable decision: the blueprint's
+  declared fallback applies if one is left, otherwise the run fails.
+  """
+  def without_advisor(state, record, reason, now) do
+    target = State.get_step(state, record["target"])
+    decision = Strategies.fallback(state, record)
+
+    if is_map(decision) and is_map(target) and target["status"] == "repairing" do
+      decision =
+        Map.merge(decision, %{"decided_by" => "fallback", "reason" => bounded_text(reason)})
+
+      apply_action(state, record, target, decision, now)
+    else
+      give_up(state, record, reason, now)
+    end
+  end
 
   defp active_record(state, advisor) do
     case record_for_advisor(state, advisor["id"]) do
@@ -40,138 +59,149 @@ defmodule MirrorNeuron.Runtime.WorkflowRepair.Decision do
   defp ensure_repairing(_step), do: {:error, "auto-fix target is no longer repairing"}
 
   defp normalize_decision(state, record, payload) do
-    action = payload |> Map.get("action") |> to_string() |> String.trim() |> String.downcase()
-    hint = payload |> Map.get("hint") |> text_or_nil()
-    template = payload |> Map.get("template") |> text_or_nil()
+    action = payload["action"] |> text_or_nil() |> to_string() |> String.downcase()
+    repair_id = text_or_nil(payload["repair_id"])
+
+    with :ok <-
+           ensure(
+             is_nil(repair_id) or repair_id == record["id"],
+             "auto-fix decision names repair #{repair_id}, expected #{record["id"]}"
+           ),
+         :ok <-
+           ensure(
+             action in record["allowed_actions"],
+             "auto-fix action #{inspect(action)} is not allowed for this repair"
+           ),
+         {:ok, hint} <- normalize_hint(state, action, payload["hint"]),
+         {:ok, delay} <- normalize_delay(state, action, payload["delay_seconds"]),
+         {:ok, templates} <- normalize_templates(state, record, action, payload) do
+      decision = %{
+        "action" => action,
+        "reason" => payload["reason"] |> text_or_nil() |> bounded_text(),
+        "hint" => hint,
+        "delay_seconds" => delay,
+        "template" => if(action == "substitute", do: hd(templates)),
+        "steps" => templates
+      }
+
+      if Strategies.failed?(state, record["root"], Strategies.key(record, decision)),
+        do: {:error, "this #{action} already failed for the step; choose a different repair"},
+        else: {:ok, decision}
+    end
+  end
+
+  defp normalize_hint(state, action, value) do
+    hint = text_or_nil(value)
     max_hint = state["auto_fix"]["max_hint_bytes"]
 
     cond do
-      repair_id = text_or_nil(payload["repair_id"]) ->
-        if repair_id == record["id"],
-          do: normalize_decision(state, record, Map.delete(payload, "repair_id")),
-          else: {:error, "auto-fix decision names repair #{repair_id}, expected #{record["id"]}"}
-
-      action not in record["allowed_actions"] ->
-        {:error, "auto-fix action #{inspect(action)} is not allowed for this repair"}
-
       action == "retry_with_hint" and is_nil(hint) ->
         {:error, "retry_with_hint requires a hint"}
 
       is_binary(hint) and byte_size(hint) > max_hint ->
         {:error, "auto-fix hint exceeds #{max_hint} bytes"}
 
-      action == "substitute" and template not in record["substitutes"] ->
-        {:error, "auto-fix substitute #{inspect(template)} is not admitted for this step"}
+      action == "retry" ->
+        {:ok, nil}
 
       true ->
-        {:ok,
-         %{
-           "action" => action,
-           "reason" => payload |> Map.get("reason") |> text_or_nil() |> bounded_text(),
-           "hint" => hint,
-           "template" => if(action == "substitute", do: template)
-         }}
+        {:ok, hint}
     end
   end
+
+  defp normalize_delay(state, action, value) when action in ["retry", "retry_with_hint"] do
+    max_delay = state["auto_fix"]["max_delay_seconds"]
+
+    cond do
+      is_nil(value) -> {:ok, 0}
+      is_integer(value) and value >= 0 and value <= max_delay -> {:ok, value}
+      true -> {:error, "auto-fix delay_seconds must be an integer from 0 to #{max_delay}"}
+    end
+  end
+
+  defp normalize_delay(_state, _action, _value), do: {:ok, 0}
+
+  defp normalize_templates(_state, record, "substitute", payload) do
+    template = text_or_nil(payload["template"])
+
+    if template in record["substitutes"],
+      do: {:ok, [template]},
+      else: {:error, "auto-fix substitute #{inspect(template)} is not admitted for this step"}
+  end
+
+  defp normalize_templates(state, record, "replan", payload) do
+    templates = payload["steps"]
+    max_steps = state["auto_fix"]["max_plan_steps"]
+
+    cond do
+      not is_list(templates) or templates == [] or length(templates) > max_steps ->
+        {:error, "replan requires a list of 1 to #{max_steps} steps"}
+
+      unknown = Enum.find(templates, &(&1 not in record["plan_templates"])) ->
+        {:error, "auto-fix plan step #{inspect(unknown)} is not admitted for this step"}
+
+      # Its output takes the place of the failed step's output.
+      List.last(templates) in helpers(state["auto_fix"]) ->
+        {:error,
+         "a replan must end with a substitute for the step; " <>
+           "#{List.last(templates)} only prepares input for another step"}
+
+      true ->
+        {:ok, templates}
+    end
+  end
+
+  defp normalize_templates(_state, _record, _action, _payload), do: {:ok, nil}
+
+  defp ensure(true, _message), do: :ok
+  defp ensure(_condition, message), do: {:error, message}
 
   defp apply_action(state, record, target, %{"action" => action} = decision, now)
        when action in ["retry", "retry_with_hint"] do
     attempts = target["attempt_count"] || length(target["attempts"] || [])
+    delay = decision["delay_seconds"] || 0
+    retry_at = if delay > 0, do: Values.iso_after_ms(now, delay * 1_000), else: now
 
     prepared =
       target
       |> Map.merge(%{
         "status" => "retry_wait",
         "max_attempts" => attempts + 1,
-        "retry_at" => now,
+        "retry_at" => retry_at,
         "last_event_at" => now
       })
       |> put_repair_hint(record, decision)
 
-    case Attempts.retry_message(state, prepared, now) do
-      {:ok, message, queued} ->
-        state = State.put_step(state, queued)
+    extra = %{"next_attempt" => attempts + 1, "result_steps" => [target["id"]]}
 
-        {state, events} =
-          applied(state, record, queued, decision, now, %{
-            "next_attempt" => attempts + 1
-          })
+    if delay > 0 do
+      # Reconciliation delivers the saved input once the delay has passed.
+      extra = Map.merge(extra, %{"delay_seconds" => delay, "retry_at" => retry_at})
+      state = State.put_step(state, prepared)
+      {state, events} = applied(state, record, prepared, decision, now, extra)
+      {state, events, []}
+    else
+      case Attempts.retry_message(state, prepared, now) do
+        {:ok, message, queued} ->
+          state = State.put_step(state, queued)
+          {state, events} = applied(state, record, queued, decision, now, extra)
+          {state, events, [{:redeliver, queued["id"], State.primary_agent_id(queued), message}]}
 
-        {state, events, [{:redeliver, queued["id"], State.primary_agent_id(queued), message}]}
-
-      {:error, reason} ->
-        give_up(state, record, "auto-fix cannot retry: #{reason}", now)
+        {:error, reason} ->
+          give_up(state, record, "auto-fix cannot retry: #{reason}", now)
+      end
     end
   end
 
-  defp apply_action(state, record, target, %{"action" => "substitute"} = decision, now) do
-    config = state["auto_fix"]
-    template_id = decision["template"]
-    template = Map.fetch!(config["templates"], template_id)
-    number = record["id"] |> String.replace_prefix("repair-", "")
-    substitute_id = unique_step_id(state, "#{record["root"]}__fix_#{number}")
-    incoming = Enum.filter(state["edges"], &(&1["to"] == target["id"]))
-    outgoing = Enum.filter(state["edges"], &(&1["from"] == target["id"]))
-
-    substitute =
-      template
-      |> Map.merge(%{
-        "id" => substitute_id,
-        "label" => "#{target["label"] || target["id"]} (#{template["label"] || template_id})",
-        "status" => "pending",
-        "dynamic_instance" => true,
-        "template_id" => template_id,
-        "region_id" => @region_id,
-        "auto_fix_role" => "substitute",
-        "auto_fix_root" => record["root"],
-        "replaces" => target["id"],
-        "repair_id" => record["id"],
-        "instance_input" =>
-          target
-          |> original_input()
-          |> Map.merge(%{
-            "replaces" => target["id"],
-            "original_step_id" => record["root"],
-            "failure" => record["failure"],
-            "hint" => decision["hint"]
-          })
-          |> drop_nil()
-      })
-
-    added_edges =
-      Enum.map(incoming, &rewired_edge(&1, "to", substitute_id, number)) ++
-        Enum.map(outgoing, &rewired_edge(&1, "from", substitute_id, number))
-
-    removed_edge_ids = Enum.map(outgoing, & &1["id"])
-
-    replaced =
-      Map.merge(target, %{
-        "status" => "skipped",
-        "terminal_outcome" => "replaced",
-        "ended_at" => now,
-        "last_event_at" => now,
-        "replaced_by" => substitute_id,
-        "terminal_reason" => "replaced by auto-fix substitute #{template_id}"
-      })
-
-    state =
-      state
-      |> State.put_step(replaced)
-      |> State.put_step(substitute)
-      |> Map.update("step_order", [substitute_id], &(&1 ++ [substitute_id]))
-      |> Map.update!("edges", fn edges ->
-        Enum.reject(edges, &(&1["id"] in removed_edge_ids)) ++ added_edges
-      end)
+  defp apply_action(state, record, target, %{"action" => action} = decision, now)
+       when action in ["substitute", "replan"] do
+    {state, replaced, ids, delta} = Replacement.apply(state, record, target, decision, now)
 
     {state, events} =
       applied(state, record, replaced, decision, now, %{
-        "substitute_step_id" => substitute_id,
-        "topology_delta" => %{
-          "steps_added" => [public_step(substitute)],
-          "steps_removed" => [],
-          "edges_added" => Enum.map(added_edges, &public_edge/1),
-          "edges_removed" => removed_edge_ids
-        }
+        "substitute_step_id" => List.last(ids),
+        "result_steps" => ids,
+        "topology_delta" => delta
       })
 
     {state, events, []}
@@ -205,7 +235,13 @@ defmodule MirrorNeuron.Runtime.WorkflowRepair.Decision do
         "action" => decision["action"],
         "reason" => decision["reason"],
         "template" => decision["template"],
+        "steps" => decision["steps"],
+        "hint" => decision["hint"],
+        "delay_seconds" => extra["delay_seconds"],
+        "decided_by" => decision["decided_by"],
+        "strategy" => Strategies.key(record, decision),
         "substitute" => extra["substitute_step_id"],
+        "result_steps" => extra["result_steps"],
         "decided_at" => now
       })
       |> drop_nil()
@@ -214,46 +250,68 @@ defmodule MirrorNeuron.Runtime.WorkflowRepair.Decision do
       Events.workflow_event(
         :workflow_auto_fix_applied,
         target,
-        Map.merge(
-          %{
-            "repair_id" => record["id"],
-            "advisor_step_id" => record["advisor"],
-            "action" => decision["action"],
-            "reason" => decision["reason"],
-            "template" => decision["template"],
-            "hint_provided" => is_binary(decision["hint"])
-          },
-          extra
-        )
+        %{
+          "repair_id" => record["id"],
+          "advisor_step_id" => record["advisor"],
+          "action" => decision["action"],
+          "reason" => decision["reason"],
+          "template" => decision["template"],
+          "plan" => if(decision["action"] == "replan", do: decision["steps"]),
+          "decided_by" => decision["decided_by"],
+          "hint_provided" => is_binary(decision["hint"])
+        }
+        |> Map.merge(Map.delete(extra, "result_steps"))
         |> drop_nil()
       )
 
     {put_record(state, updated) |> State.put_updated_at(now), [event]}
   end
 
+  # A rejected decision fails the advisor's attempt. While its own retries last
+  # it is asked again and told why; after that the declared fallback applies.
   defp reject(state, advisor, reason, now) do
+    rejection =
+      Events.workflow_event(
+        :workflow_auto_fix_rejected,
+        advisor,
+        %{
+          "repair_id" => get_in(record_for_advisor(state, advisor["id"]) || %{}, ["id"]),
+          "reason" => reason
+        }
+        |> drop_nil()
+      )
+
     case record_for_advisor(state, advisor["id"]) do
       %{"status" => "requested"} = record ->
-        {state, events, actions} =
-          give_up(state, record, "auto-fix decision rejected: #{reason}", now)
+        failure = "auto-fix decision rejected: #{reason}"
 
-        rejection =
-          Events.workflow_event(:workflow_auto_fix_rejected, advisor, %{
-            "repair_id" => record["id"],
-            "reason" => reason
-          })
+        {state, events, actions} =
+          if is_map(advisor["current_attempt"]) do
+            advisor = put_rejection(advisor, reason)
+            Attempts.fail_current_attempt(State.put_step(state, advisor), advisor, failure, now)
+          else
+            without_advisor(state, record, failure, now)
+          end
 
         {state, [rejection | events], actions}
 
       _ ->
-        {state,
-         [
-           Events.workflow_event(:workflow_auto_fix_rejected, advisor, %{"reason" => reason})
-         ], []}
+        {state, [rejection], []}
     end
   end
 
-  defp put_repair_hint(step, record, %{"action" => "retry_with_hint", "hint" => hint} = decision) do
+  defp put_rejection(advisor, reason) do
+    case advisor["last_message"] do
+      %{"body" => %{"step_input" => input} = body} = message when is_map(input) ->
+        body = Map.put(body, "step_input", Map.put(input, "rejected_decision", reason))
+        Map.put(advisor, "last_message", Map.put(message, "body", body))
+
+      _ ->
+        advisor
+    end
+  end
+
+  defp put_repair_hint(step, record, %{"hint" => hint} = decision) when is_binary(hint) do
     marker = %{
       "repair_id" => record["id"],
       "hint" => hint,
@@ -271,30 +329,4 @@ defmodule MirrorNeuron.Runtime.WorkflowRepair.Decision do
   end
 
   defp put_repair_hint(step, _record, _decision), do: step
-
-  # A substitute runs from a ledger trigger. Upstream outputs travel with that
-  # trigger; the replaced step's own delivered input is carried when bounded.
-  defp original_input(step) do
-    body =
-      case step["last_message"] do
-        %{"body" => body} when is_map(body) -> Map.drop(body, ["_mn_auto_fix", "_mn_step"])
-        _ -> nil
-      end
-
-    cond do
-      is_nil(body) or body == %{} -> %{}
-      byte_size(Jason.encode!(body)) <= @original_input_limit -> %{"original_input" => body}
-      true -> %{"original_input_omitted" => true}
-    end
-  rescue
-    _ -> %{"original_input_omitted" => true}
-  end
-
-  defp rewired_edge(edge, side, substitute_id, number) do
-    edge
-    |> Map.take(["id", "from", "to", "accepts", "required"])
-    |> Map.put(side, substitute_id)
-    |> Map.put("id", "#{edge["id"]}__fix_#{number}")
-    |> Map.merge(%{"dynamic_region_id" => @region_id, "dynamic_added" => true})
-  end
 end

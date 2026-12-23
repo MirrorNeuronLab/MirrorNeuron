@@ -83,18 +83,30 @@ defmodule MirrorNeuron.Builtins.StepSource do
     if Message.from(message) == "workflow_ledger" and Message.type(message) == "workflow_trigger" do
       payload
       |> Map.get("parents", [])
-      |> Enum.filter(fn parent ->
-        is_map(parent) and parent["step_id"] in required and is_map(parent["output"])
-      end)
-      |> Enum.map(fn parent ->
-        parent["output"]
-        |> StagedArtifact.resolve_output!()
-        |> Map.put("step_id", parent["step_id"])
+      |> Enum.flat_map(fn parent ->
+        declared = declared_step(parent, required)
+        output = parent_output(parent)
+
+        if declared && output,
+          do: [output |> StagedArtifact.resolve_output!() |> Map.put("step_id", declared)],
+          else: []
       end)
     else
       [payload]
     end
   end
+
+  # A repair can replace a declared step. Its replacement has another id and names
+  # the step that it stands in for.
+  defp declared_step(%{} = parent, required),
+    do: Enum.find([parent["replaces"], parent["step_id"]], &(&1 in required))
+
+  defp declared_step(_parent, _required), do: nil
+
+  defp parent_output(%{"output" => output}) when is_map(output), do: output
+  # The ledger already accepted the skip, so waiting for an output would never end.
+  defp parent_output(%{"status" => "skipped"}), do: %{"outputs" => %{}}
+  defp parent_output(_parent), do: nil
 
   defp maybe_dispatch(%{dispatched: true} = state, _required) do
     {:ok, state, [{:event, :step_source_already_dispatched, event_payload(state)}]}

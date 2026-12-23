@@ -103,6 +103,53 @@ defmodule MirrorNeuron.StepBoundariesTest do
     refute Enum.any?(replay, &match?({:emit, _, _, _}, &1))
   end
 
+  test "a repaired or skipped upstream step does not leave its consumer waiting" do
+    node = %{
+      config: %{
+        "step_id" => "report",
+        "required_upstreams" => ["fetch"],
+        "fields" => %{
+          "rows" => %{"$ref" => "upstream", "step_id" => "fetch", "path" => ["rows"]}
+        },
+        "output_message_type" => "report_started"
+      }
+    }
+
+    {:ok, state} = StepSource.init(node)
+
+    for {parent, rows} <- [
+          {%{
+             "step_id" => "fetch__fix_1",
+             "replaces" => "fetch",
+             "status" => "completed",
+             "output" => %{"outputs" => %{"rows" => [1]}}
+           }, [1]},
+          {%{"step_id" => "fetch", "status" => "skipped", "output" => nil}, nil}
+        ] do
+      trigger =
+        message(
+          "workflow_ledger",
+          "report",
+          "workflow_trigger",
+          %{"parents" => [parent]},
+          "trigger"
+        )
+
+      {:ok, _state, actions} = StepSource.handle_message(trigger, state, %{})
+
+      assert {:emit, "report_started", %{"outputs" => %{"rows" => ^rows}}, _} =
+               Enum.find(actions, &match?({:emit, _, _, _}, &1))
+    end
+
+    stranger = %{"step_id" => "other", "status" => "completed", "output" => %{"outputs" => %{}}}
+
+    trigger =
+      message("workflow_ledger", "report", "workflow_trigger", %{"parents" => [stranger]}, "x")
+
+    {:ok, _state, actions} = StepSource.handle_message(trigger, state, %{})
+    assert Enum.any?(actions, &match?({:event, :step_source_waiting, _}, &1))
+  end
+
   @tag :tmp_dir
   test "root step source stages immutable run inputs outside step metadata", %{tmp_dir: tmp_dir} do
     submission = Path.join(tmp_dir, "submission")

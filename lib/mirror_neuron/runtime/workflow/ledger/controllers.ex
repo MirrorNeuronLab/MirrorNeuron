@@ -27,10 +27,31 @@ defmodule MirrorNeuron.Runtime.WorkflowLedger.Controllers do
             Map.get(rejection_event, "reason") ||
             "workflow graph patch rejected"
 
+        step = put_patch_rejection(next_state, step, payload, reason)
+
         {failed_state, failure_events, actions} =
           Attempts.fail_current_attempt(next_state, step, reason, now)
 
         {failed_state, [rejection_event | failure_events], actions}
+    end
+  end
+
+  # The controller's next attempt reads why its patch was refused, so a planner
+  # can correct the patch instead of proposing the same one again.
+  defp put_patch_rejection(state, step, payload, reason) do
+    case step["last_message"] do
+      %{"body" => body} = message when is_map(body) ->
+        rejection = %{
+          "patch_id" => payload["patch_id"],
+          "reason" => reason,
+          "graph_revision" => DynamicWorkflow.graph_revision(state)
+        }
+
+        body = Map.put(body, "_mn_patch_rejection", rejection)
+        Map.put(step, "last_message", Map.put(message, "body", body))
+
+      _ ->
+        step
     end
   end
 

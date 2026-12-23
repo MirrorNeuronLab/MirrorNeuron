@@ -68,6 +68,7 @@ end
 Code.require_file("support/runtime_case.exs", __DIR__)
 Code.require_file("support/scheduler_case.ex", __DIR__)
 Code.require_file("support/workflow_ledger_case.ex", __DIR__)
+Code.require_file("support/auto_fix_case.ex", __DIR__)
 Code.require_file("support/dynamic_workflow_case.ex", __DIR__)
 Code.require_file("support/redis_store_case.ex", __DIR__)
 Code.require_file("support/runtime/bundle_runners.ex", __DIR__)

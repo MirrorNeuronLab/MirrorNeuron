@@ -127,10 +127,10 @@ defmodule MirrorNeuron.Runtime.WorkflowLedger.State do
             "patch_order",
             "dynamic_patch_instances",
             "dynamic_history",
-            "child_workflows",
-            "auto_fix"
+            "child_workflows"
           ])
         )
+        |> merge_auto_fix(existing)
         |> Map.put("steps", steps)
         |> Map.put("step_order", step_order)
         |> Map.put("edges", edges)
@@ -142,6 +142,13 @@ defmodule MirrorNeuron.Runtime.WorkflowLedger.State do
   end
 
   def merge_existing(base, _existing_job), do: base
+
+  # Limits come from the run's manifest; only the repair history is state.
+  defp merge_auto_fix(%{"auto_fix" => config} = state, %{"auto_fix" => saved})
+       when is_map(config) and is_map(saved),
+       do: Map.put(state, "auto_fix", Map.merge(config, saved))
+
+  defp merge_auto_fix(state, _existing), do: state
 
   def existing_run_id(%{"workflow_state" => %{"run_id" => run_id}}) when is_binary(run_id),
     do: run_id
