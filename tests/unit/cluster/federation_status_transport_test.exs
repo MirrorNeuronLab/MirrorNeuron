@@ -31,6 +31,22 @@ defmodule MirrorNeuron.Cluster.FederationStatusTransportTest do
       }
     end
 
+    def get_resource(_request, stream) do
+      headers = for name <- ["id", "node"], do: header(stream, "x-mn-preparation-" <> name)
+      hop = MirrorNeuron.Grpc.Auth.federation_hop(stream)
+      :ok = MirrorNeuron.Grpc.Auth.authorize_identity!(stream)
+      send(:persistent_term.get({__MODULE__, :test}), {:preparation_poll, headers, hop})
+      [id, _node] = headers
+
+      %GetResourceResponse{
+        resource_json:
+          Jason.encode!(%{"nodes" => [], "preparations" => %{id => %{"percent" => 50}}}),
+        version: 1
+      }
+    end
+
+    defp header(stream, name), do: MirrorNeuron.Grpc.Auth.header(stream, name)
+
     def get_node_runtime_status(request, stream) do
       MirrorNeuron.Grpc.CommandPolicy.enforce!(:cluster, :GetNodeRuntimeStatus, request, stream)
 
@@ -173,6 +189,31 @@ defmodule MirrorNeuron.Cluster.FederationStatusTransportTest do
                :get_node_runtime_status,
                request
              )
+  end
+
+  test "a preparation poll reaches the peer that prepares the model, and stops there", ctx do
+    alias MirrorNeuron.Grpc.Handlers.PreparationStatus
+    register_fixture(ctx, MirrorNeuron.Grpc.Tokens.peer_token("mirror_neuron@mini"))
+    id = "5128b41e15d448e9aa8e6aa033e7e775"
+
+    caller = %{
+      headers: %{
+        "authorization" => "Bearer spark-private-credential",
+        "x-mn-preparation-id" => id,
+        "x-mn-preparation-node" => "mirror_neuron@spark"
+      }
+    }
+
+    assert PreparationStatus.fetch(caller) ==
+             {:ok, %{"preparations" => %{id => %{"percent" => 50}}}}
+
+    assert_receive {:preparation_poll, [^id, "mirror_neuron@spark"], 1}
+
+    forwarded = put_in(caller.headers["x-mn-federation-hop"], "1")
+    error = assert_raise GRPC.RPCError, fn -> PreparationStatus.fetch(forwarded) end
+    assert error.status == GRPC.Status.failed_precondition()
+    refute_receive {:preparation_poll, _, _}, 50
+    assert PreparationStatus.fetch(nil) == :none
   end
 
   defp register_fixture(ctx, credential) do

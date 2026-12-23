@@ -48,13 +48,12 @@ defmodule MirrorNeuron.Grpc.Auth do
     :ok
   end
 
+  @doc "Returns the first value of a request header, or nil."
+  def header(stream, name),
+    do: stream |> metadata() |> Map.get(name) |> header_values() |> List.first()
+
   def federation_hop(stream) do
-    stream
-    |> metadata()
-    |> Map.get("x-mn-federation-hop")
-    |> header_values()
-    |> List.first()
-    |> case do
+    case header(stream, "x-mn-federation-hop") do
       value when is_binary(value) ->
         case Integer.parse(String.trim(value)) do
           {hop, ""} when hop >= 0 -> hop

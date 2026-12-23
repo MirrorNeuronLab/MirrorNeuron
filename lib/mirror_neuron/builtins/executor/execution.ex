@@ -19,17 +19,18 @@ defmodule MirrorNeuron.Builtins.Executor.Execution do
 
     case Invocation.run_with_retry(payload, state, context, normalized_message) do
       {:ok, result, attempts} ->
-        with {:ok, default_payload} <-
+        with {:ok, input} <- Artifacts.with_run_inputs(payload, state.config, context),
+             {:ok, default_payload} <-
                Artifacts.bounded_default_payload(
                  result,
-                 payload,
+                 input,
                  attempts,
                  lease,
                  state.config,
                  context
                ) do
           routed_output_payload =
-            Artifacts.routed_output_payload(result, default_payload, payload)
+            Artifacts.routed_output_payload(result, default_payload, input)
 
           case Actions.structured_actions(
                  result,

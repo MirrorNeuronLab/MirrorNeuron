@@ -50,7 +50,7 @@ defmodule MirrorNeuron.Builtins.StepSource do
         Enum.reduce(boundaries, state.upstream_outputs, fn boundary, outputs ->
           producer = Map.get(boundary, "step_id")
 
-          if is_binary(producer) and producer in required,
+          if producer in required,
             do: Map.put(outputs, producer, StepContract.output_payload(boundary)),
             else: outputs
         end)
@@ -92,8 +92,18 @@ defmodule MirrorNeuron.Builtins.StepSource do
           else: []
       end)
     else
-      [payload]
+      [Map.put(payload, "step_id", producer(message, payload, required))]
     end
+  end
+
+  # A step sink names its step. A step that runs one handler has no sink: its
+  # executor sends the result itself, under the step's id or with the SDK's
+  # `workflow_step_id`.
+  defp producer(message, payload, required) do
+    Enum.find(
+      [payload["step_id"], payload["workflow_step_id"], Message.from(message)],
+      &(&1 in required)
+    )
   end
 
   # A repair can replace a declared step. Its replacement has another id and names
@@ -172,37 +182,23 @@ defmodule MirrorNeuron.Builtins.StepSource do
        when is_map(reference),
        do: {:ok, state}
 
-  defp ensure_run_inputs_ref(%{run_inputs: run_inputs} = state, context)
-       when is_map(run_inputs) and map_size(run_inputs) > 0 do
-    environment = Map.get(state.config, "environment", %{})
-    submission_path = Map.get(environment, "MN_JOB_SHARED_STORAGE_ROOT")
+  defp ensure_run_inputs_ref(state, context) do
+    case StepContract.stage_run_inputs(state.run_inputs, state.config["environment"], context) do
+      {:ok, nil} ->
+        {:ok, state}
 
-    if is_binary(submission_path) and submission_path != "" do
-      workflow = Map.get(context, :workflow, %{})
+      {:ok, reference} ->
+        {:ok,
+         %{
+           state
+           | run_inputs_ref: reference,
+             upstream_artifacts: Enum.uniq(state.upstream_artifacts ++ [reference])
+         }}
 
-      case StagedArtifact.stage(run_inputs,
-             kind: "run_inputs",
-             submission_path: submission_path,
-             submission_id: Map.get(environment, "MN_STORAGE_SUBMISSION_ID"),
-             run_id: Map.get(workflow, "run_id") || Map.get(context, :job_id) || "run"
-           ) do
-        {:ok, reference} ->
-          {:ok,
-           %{
-             state
-             | run_inputs_ref: reference,
-               upstream_artifacts: Enum.uniq(state.upstream_artifacts ++ [reference])
-           }}
-
-        {:error, reason} ->
-          {:error, reason}
-      end
-    else
-      {:ok, state}
+      {:error, reason} ->
+        {:error, reason}
     end
   end
-
-  defp ensure_run_inputs_ref(state, _context), do: {:ok, state}
 
   defp resolve_run_inputs(reference) do
     if StagedArtifact.ref?(reference), do: StagedArtifact.resolve!(reference), else: nil

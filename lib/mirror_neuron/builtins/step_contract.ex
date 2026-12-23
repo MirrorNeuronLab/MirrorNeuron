@@ -65,6 +65,29 @@ defmodule MirrorNeuron.Builtins.StepContract do
   def output_payload(payload) when is_map(payload), do: payload
   def output_payload(_payload), do: %{}
 
+  @doc """
+  Stages the inputs of a run, so that later steps can read them by reference.
+
+  Returns no reference when there are no inputs or the node has no shared storage.
+  """
+  def stage_run_inputs(run_inputs, environment, context) do
+    submission_path = is_map(environment) && environment["MN_JOB_SHARED_STORAGE_ROOT"]
+
+    if is_map(run_inputs) and map_size(run_inputs) > 0 and
+         is_binary(submission_path) and submission_path != "" do
+      workflow = Map.get(context, :workflow, %{})
+
+      StagedArtifact.stage(run_inputs,
+        kind: "run_inputs",
+        submission_path: submission_path,
+        submission_id: environment["MN_STORAGE_SUBMISSION_ID"],
+        run_id: Map.get(workflow, "run_id") || Map.get(context, :job_id) || "run"
+      )
+    else
+      {:ok, nil}
+    end
+  end
+
   def initial_input_payload(payload) when is_map(payload) do
     Enum.find_value(["kwargs", "body", "payload", "data", "content", "input"], fn key ->
       case Map.get(payload, key) do

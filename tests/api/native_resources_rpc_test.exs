@@ -26,6 +26,20 @@ defmodule MirrorNeuron.Grpc.NativeResourcesRPCTest do
       end
     end
 
+    def get_resource(_request, stream) do
+      MirrorNeuron.Grpc.Auth.authorize_runtime!(stream)
+      id = MirrorNeuron.Grpc.Auth.header(stream, "x-mn-preparation-id")
+      other = String.duplicate("f", 32)
+
+      preparations =
+        for key <- [id, other], into: %{}, do: {key, %{"request_id" => key, "percent" => 50}}
+
+      %Cluster.GetResourceResponse{
+        resource_json: Jason.encode!(%{"models" => ["private"], "preparations" => preparations}),
+        version: 1
+      }
+    end
+
     for method <- [:prepare_runtime_model, :sync_lite_llm_gateway, :remove_lite_llm_gateway_route] do
       def unquote(method)(request, stream) do
         MirrorNeuron.Grpc.Auth.authorize_runtime!(stream)
@@ -150,6 +164,44 @@ defmodule MirrorNeuron.Grpc.NativeResourcesRPCTest do
 
       assert error.status == GRPC.Status.invalid_argument()
     end
+  end
+
+  test "a preparation poll returns only the requested progress to an identified caller", %{
+    channel: channel,
+    rpc: rpc
+  } do
+    id = "5128b41e15d448e9aa8e6aa033e7e775"
+    request = %Cluster.GetResourceRequest{version: 1}
+
+    poll = fn headers, options ->
+      metadata = Map.merge(Keyword.get(options, :metadata, %{}), headers)
+      Stub.get_resource(channel, request, Keyword.put(options, :metadata, metadata))
+    end
+
+    headers = %{"x-mn-preparation-id" => id}
+
+    for node <- ["", to_string(node())] do
+      assert {:ok, %{resource_json: body}} =
+               poll.(Map.put(headers, "x-mn-preparation-node", node), rpc)
+
+      assert %{"preparations" => %{^id => %{"percent" => 50}} = preparations} =
+               body = Jason.decode!(body)
+
+      assert map_size(preparations) == 1
+      refute Map.has_key?(body, "models")
+    end
+
+    assert {:error, error} = poll.(headers, timeout: 5_000)
+    assert error.status == GRPC.Status.unauthenticated()
+
+    assert {:error, error} = poll.(%{"x-mn-preparation-id" => "../inventory"}, rpc)
+    assert error.status == GRPC.Status.invalid_argument()
+
+    assert {:error, error} =
+             poll.(Map.put(headers, "x-mn-preparation-node", "other@fixture"), rpc)
+
+    assert error.status == GRPC.Status.failed_precondition()
+    assert error.message =~ "other@fixture"
   end
 
   defp resource(attrs),

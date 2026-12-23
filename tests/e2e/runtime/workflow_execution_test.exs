@@ -4,6 +4,7 @@ defmodule MirrorNeuron.Runtime.WorkflowExecutionTest do
   alias MirrorNeuron.Persistence.RedisStore
   alias MirrorNeuron.Runtime.Delivery
   alias MirrorNeuron.Runtime.DeliveryChannels
+  alias MirrorNeuron.RuntimeTest.HandlerStepRunner
   alias MirrorNeuron.RuntimeTest.WorkflowFirstRunner
   alias MirrorNeuron.RuntimeTest.WorkflowSecondRunner
   alias MirrorNeuron.RuntimeTest.ContextRouterAgent
@@ -299,6 +300,136 @@ defmodule MirrorNeuron.Runtime.WorkflowExecutionTest do
     assert Enum.count(events, &(&1["type"] == "job_completed")) == 1
 
     RedisStore.delete_job(job_id)
+  end
+
+  @tag :tmp_dir
+  test "a definition step receives run inputs and outputs through handler steps", %{
+    tmp_dir: tmp_dir
+  } do
+    environment = %{
+      "MN_JOB_SHARED_STORAGE_ROOT" => Path.join(tmp_dir, "submissions/submission-1"),
+      "MN_STORAGE_SUBMISSION_ID" => "submission-1"
+    }
+
+    previous = System.get_env("MN_RUNTIME_SHARED_STORAGE_ROOT")
+    System.put_env("MN_RUNTIME_SHARED_STORAGE_ROOT", tmp_dir)
+
+    on_exit(fn ->
+      if previous,
+        do: System.put_env("MN_RUNTIME_SHARED_STORAGE_ROOT", previous),
+        else: System.delete_env("MN_RUNTIME_SHARED_STORAGE_ROOT")
+    end)
+
+    step = fn id, agent_ids ->
+      %{
+        "id" => id,
+        "run" => id,
+        "agent_id" => hd(agent_ids),
+        "agent_ids" => agent_ids,
+        "control" => %{
+          "required" => true,
+          "failure_policy" => "fail_workflow",
+          "timeout_seconds" => 5,
+          "retry" => %{"max_attempts" => 1, "backoff_seconds" => 0}
+        }
+      }
+    end
+
+    handler = fn id, config ->
+      %{
+        "node_id" => id,
+        "agent_type" => "executor",
+        "config" =>
+          Map.merge(
+            %{
+              "runner_module" => HandlerStepRunner,
+              "output_message_type" => "#{id}_completed",
+              "environment" => environment
+            },
+            config
+          )
+      }
+    end
+
+    link = fn from, to ->
+      %{
+        "id" => "#{from}_to_#{to}",
+        "from" => from,
+        "to" => to,
+        "event" => "#{from}_completed",
+        "accepts" => ["done"],
+        "required" => true
+      }
+    end
+
+    edge = fn from, to, type ->
+      %{"from_node" => from, "to_node" => to, "message_type" => type}
+    end
+
+    manifest = %{
+      "manifest_version" => "1.0",
+      "graph_id" => "handler_then_definition",
+      "entrypoints" => ["collect"],
+      "initial_inputs" => %{
+        "collect" => [%{"args" => [], "kwargs" => %{"company" => "Acme"}}]
+      },
+      "flow" => %{
+        "steps" => [
+          step.("collect", ["collect"]),
+          step.("clean", ["clean"]),
+          step.("review", ["review__start", "review__end"])
+        ],
+        "graph" => %{"edges" => [link.("collect", "clean"), link.("clean", "review")]}
+      },
+      "nodes" => [
+        handler.("collect", %{
+          "test_outputs" => %{"rows" => [2, 1]},
+          "stage_run_inputs" => true
+        }),
+        handler.("clean", %{"test_outputs" => %{"rows" => [1, 2]}}),
+        %{
+          "node_id" => "review__start",
+          "agent_type" => "step_source",
+          "config" => %{
+            "step_id" => "review",
+            "required_upstreams" => ["clean"],
+            "fields" => %{
+              "company" => %{"$ref" => "run_input", "path" => ["company"]},
+              "rows" => %{"$ref" => "upstream", "step_id" => "clean", "path" => ["rows"]}
+            },
+            "output_message_type" => "review_started"
+          }
+        },
+        %{
+          "node_id" => "review__end",
+          "agent_type" => "step_sink",
+          "config" => %{
+            "step_id" => "review",
+            "fields" => %{"result" => %{"$ref" => "flow_output"}},
+            "output_message_type" => "review_completed"
+          }
+        },
+        %{
+          "node_id" => "workflow__terminal",
+          "agent_type" => "aggregator",
+          "config" => %{"complete_after" => 1, "terminal_sink" => true, "complete_run" => true}
+        }
+      ],
+      "edges" => [
+        edge.("collect", "clean", "collect_completed"),
+        edge.("clean", "review__start", "clean_completed"),
+        edge.("review__start", "review__end", "review_started"),
+        edge.("review__end", "workflow__terminal", "review_completed")
+      ],
+      "policies" => %{"recovery_mode" => "local_restart"}
+    }
+
+    assert {:ok, job_id, job} = run_manifest(manifest, await: true, timeout: 5_000)
+    cleanup_job_on_exit(job_id)
+    assert job["status"] == "completed"
+
+    assert get_in(job, ["result", "output", "last_message", "outputs", "result"]) ==
+             %{"company" => "Acme", "rows" => [1, 2]}
   end
 
   test "routes emitted messages by context-aware manifest edge conditions" do

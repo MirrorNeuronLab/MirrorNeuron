@@ -110,8 +110,8 @@ defmodule MirrorNeuron.Cluster.FederationClient do
   end
 
   @doc false
-  def call_cluster(node_name, function, request) when is_atom(function) do
-    rpc_call(node_name, ClusterStub, function, request)
+  def call_cluster(node_name, function, request, metadata \\ %{}) when is_atom(function) do
+    rpc_call(node_name, ClusterStub, function, request, metadata)
   end
 
   @doc false
@@ -158,10 +158,10 @@ defmodule MirrorNeuron.Cluster.FederationClient do
 
   def decode_services(_json), do: []
 
-  defp rpc_call(node_name, stub, function, request) do
+  defp rpc_call(node_name, stub, function, request, metadata \\ %{}) do
     # Snapshot reads have one budget spanning channel setup and the RPC itself.
     deadline =
-      if function == :get_node_runtime_status,
+      if function in [:get_node_runtime_status, :get_resource],
         do: System.monotonic_time(:millisecond) + request_timeout(function, request)
 
     with {:ok, peer} <- FederationRegistry.fetch(node_name),
@@ -175,7 +175,10 @@ defmodule MirrorNeuron.Cluster.FederationClient do
               apply(stub, function, [
                 channel,
                 request,
-                [timeout: remaining_timeout(deadline, request_timeout(function, request))]
+                [
+                  timeout: remaining_timeout(deadline, request_timeout(function, request)),
+                  metadata: metadata
+                ]
               ])
             end,
             FederationChannels,
@@ -256,7 +259,9 @@ defmodule MirrorNeuron.Cluster.FederationClient do
   @doc false
   def request_timeout(function, request \\ nil)
 
-  def request_timeout(:get_node_runtime_status, _request), do: 5_000
+  def request_timeout(function, _request)
+      when function in [:get_node_runtime_status, :get_resource],
+      do: 5_000
 
   def request_timeout(command, _request)
       when command in [:prepare_docker_worker, :prepare_docker_compose],

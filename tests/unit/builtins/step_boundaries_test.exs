@@ -103,6 +103,40 @@ defmodule MirrorNeuron.StepBoundariesTest do
     refute Enum.any?(replay, &match?({:emit, _, _, _}, &1))
   end
 
+  test "a step source accepts the result of a step that has no sink of its own" do
+    node = %{
+      config: %{
+        "step_id" => "review",
+        "required_upstreams" => ["collect"],
+        "fields" => %{
+          "rows" => %{"$ref" => "upstream", "step_id" => "collect", "path" => ["rows"]}
+        },
+        "output_message_type" => "review_started"
+      }
+    }
+
+    {:ok, state} = StepSource.init(node)
+    result = %{"agent_id" => "collect", "outputs" => %{"rows" => [1]}, "status" => "completed"}
+
+    # An executor names its step only when the worker returned an SDK result.
+    # The runtime always records the sender.
+    for {from, body} <- [
+          {"collect", result},
+          {"collect", Map.put(result, "workflow_step_id", "collect")},
+          {"collect_worker", Map.put(result, "workflow_step_id", "collect")}
+        ] do
+      message = message(from, "review__start", "collect_completed", body, "result")
+      {:ok, _state, actions} = StepSource.handle_message(message, state, %{})
+
+      assert {:emit, "review_started", %{"outputs" => %{"rows" => [1]}}, _} =
+               Enum.find(actions, &match?({:emit, _, _, _}, &1))
+    end
+
+    stranger = message("other", "review__start", "collect_completed", result, "other")
+    {:ok, _state, actions} = StepSource.handle_message(stranger, state, %{})
+    assert Enum.any?(actions, &match?({:event, :step_source_waiting, _}, &1))
+  end
+
   test "a repaired or skipped upstream step does not leave its consumer waiting" do
     node = %{
       config: %{

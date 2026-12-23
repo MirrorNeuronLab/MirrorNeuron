@@ -51,6 +51,14 @@ has a fixed deadline. A host-observed WIT model download can declare
 downloaded bytes renews its inactivity allowance. The owner ledger retains safe
 progress for reconnects. Completion, cancellation and retries retire the active
 preparation.
+
+A client that prepares a model through Core polls `GetResource` with the
+`x-mn-preparation-id` and `x-mn-preparation-node` headers. Core requires a client
+or peer identity, reads the progress from that node's native SDK, directly or
+through one federation hop, and returns only the requested preparation. This
+stays a read, so a Core or host that does not know the headers reports no
+progress and never starts work.
+
 `runtime_model_wait_started` and `runtime_model_wait_finished` describe gateway
 requests whose loading and inference cannot be separated. Their durable wait
 receipts never extend execution budgets and have no percentage. Upgrade Core,

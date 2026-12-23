@@ -3,7 +3,7 @@ defmodule MirrorNeuron.Grpc.Handlers.Resource do
 
   @interface_version 1
 
-  alias MirrorNeuron.Grpc.Handlers.Support
+  alias MirrorNeuron.Grpc.Handlers.{PreparationStatus, Support}
 
   alias Mirrorneuron.Cluster.V1.{
     GetResourceResponse,
@@ -30,16 +30,22 @@ defmodule MirrorNeuron.Grpc.Handlers.Resource do
     end
   end
 
-  def get_resource(_request, _stream) do
-    %GetResourceResponse{
-      resource_json:
-        Support.versioned_json(
+  def get_resource(_request, stream) do
+    resource =
+      case PreparationStatus.fetch(stream) do
+        {:ok, status} ->
+          status
+
+        :none ->
           Map.put(
             MirrorNeuron.resource_list(),
             "retry_checkpoint_storage",
             MirrorNeuron.Persistence.RedisStore.retained_checkpoint_storage()
           )
-        ),
+      end
+
+    %GetResourceResponse{
+      resource_json: Support.versioned_json(resource),
       version: @interface_version
     }
   end

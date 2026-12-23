@@ -42,6 +42,28 @@ defmodule MirrorNeuron.RuntimeTest.WorkflowSecondRunner do
   end
 end
 
+defmodule MirrorNeuron.RuntimeTest.HandlerStepRunner do
+  @moduledoc "Returns what `mn_sdk.step_runtime` prints for a handler that returned a StepResult."
+  def run(_payload, config, _opts) do
+    {:ok,
+     %{
+       "sandbox_name" => "handler-step",
+       "exit_code" => 0,
+       "stdout" =>
+         Jason.encode!(%{
+           "outputs" => config["test_outputs"],
+           "artifacts" => [],
+           "metrics" => %{},
+           "events" => [],
+           "status" => "completed",
+           "runtime_step_mode" => "manifest_handler"
+         }),
+       "stderr" => "",
+       "logs" => ""
+     }}
+  end
+end
+
 defmodule MirrorNeuron.RuntimeTest.ExplicitCheckpointAgent do
   use MirrorNeuron.AgentTemplate
 

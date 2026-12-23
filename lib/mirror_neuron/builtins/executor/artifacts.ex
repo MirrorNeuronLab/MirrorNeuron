@@ -26,6 +26,34 @@ defmodule MirrorNeuron.Builtins.Executor.Artifacts do
     end
   end
 
+  @doc """
+  Adds a reference to the run inputs to the metadata that this step passes on.
+
+  A step source does this for the step that it starts. A step that runs one
+  handler has no source, so the compiler sets `stage_run_inputs` on its worker
+  when the step starts a run and a later step can read the run inputs.
+  """
+  def with_run_inputs(input, %{"stage_run_inputs" => true} = config, context)
+      when is_map(input) do
+    metadata = StepContract.metadata(input)
+
+    if StagedArtifact.ref?(metadata["run_inputs_ref"]) do
+      {:ok, input}
+    else
+      run_inputs = StepContract.initial_input_payload(input)
+
+      with {:ok, %{} = reference} <-
+             StepContract.stage_run_inputs(run_inputs, config["environment"], context) do
+        {:ok, Map.put(input, "_mn_step", Map.put(metadata, "run_inputs_ref", reference))}
+      else
+        {:ok, nil} -> {:ok, input}
+        {:error, _reason} = error -> error
+      end
+    end
+  end
+
+  def with_run_inputs(input, _config, _context), do: {:ok, input}
+
   defp propagate_step_metadata(payload, input) when is_map(input) do
     metadata = StepContract.reference_metadata(input)
     if map_size(metadata) > 0, do: Map.put(payload, "_mn_step", metadata), else: payload
