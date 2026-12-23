@@ -123,8 +123,10 @@ defmodule MirrorNeuron.Runtime.JobCleanupTest do
       assert :ok = JobCleanup.cleanup_sandboxes("physical-run", %{"status" => status}, [])
 
       for node <- [:control@lab, :connected@lab] do
-        assert_receive {:cleanup_rpc, ^node, RunnerResources, :release_run_models,
-                        ["physical-run"], 15_000}
+        for release <- [:release_run_models, :release_run_skills] do
+          assert_receive {:cleanup_rpc, ^node, RunnerResources, ^release, ["physical-run"],
+                          15_000}
+        end
       end
     end
   end
@@ -135,15 +137,16 @@ defmodule MirrorNeuron.Runtime.JobCleanupTest do
     assert :ok = JobCleanup.cleanup_sandboxes("run", job, [])
 
     for node <- [:control@lab, :connected@lab] do
-      assert_receive {:cleanup_rpc, ^node, RunnerResources, :release_run_models, ["run", "run:2"],
-                      15_000}
+      for release <- [:release_run_models, :release_run_skills] do
+        assert_receive {:cleanup_rpc, ^node, RunnerResources, ^release, ["run", "run:2"], 15_000}
+      end
     end
   end
 
-  test "paused runs retain model residency" do
+  test "paused runs keep their models and skills" do
     NodeAdapterStub.reset(self())
     assert :ok = JobCleanup.cleanup_sandboxes("paused-run", %{status: "paused"}, [])
-    refute_receive {:cleanup_rpc, _, RunnerResources, :release_run_models, _, _}
+    refute_receive {:cleanup_rpc, _, RunnerResources, _, _, _}
   end
 
   test "protected terminal cleanup drains its owner without touching an independent PC" do
@@ -161,7 +164,8 @@ defmodule MirrorNeuron.Runtime.JobCleanupTest do
 
     for {module, function} <- [
           {RunnerResources, :stop_run_workers},
-          {RunnerResources, :release_run_models}
+          {RunnerResources, :release_run_models},
+          {RunnerResources, :release_run_skills}
         ] do
       assert_receive {:cleanup_rpc, :placed@lab, ^module, ^function, ["protected-run"], 15_000}
     end

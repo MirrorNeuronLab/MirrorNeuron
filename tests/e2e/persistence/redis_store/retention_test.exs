@@ -177,7 +177,7 @@ defmodule MirrorNeuron.Persistence.RedisStore.RetentionTest do
     assert Enum.all?(failures, &(&1.node == to_string(remote_node)))
 
     assert Enum.map(failures, & &1.resource) ==
-             ["runner commands", "prepared workers", "model residency"]
+             ["runner commands", "prepared workers", "model residency", "skill residency"]
 
     assert_receive {:cleanup_rpc, ^remote_node, MirrorNeuron.Runner, :stop_commands,
                     [^job_id, :all], 15_000}

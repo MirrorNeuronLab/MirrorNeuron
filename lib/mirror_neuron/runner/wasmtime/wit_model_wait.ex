@@ -117,6 +117,12 @@ defmodule MirrorNeuron.Sandbox.WitModelWait do
   end
 
   def observe(%{wit_wait: _} = state, {:finished, _}, now), do: resume(state, now)
+
+  def observe(state, {:skill, operation, name, commit}, now) do
+    receipt = %{"skill" => name, "commit" => commit, "origin" => "catalog"}
+    event(state, "agent_skill_#{operation}ed", receipt, now)
+  end
+
   def observe(state, _, _), do: state
 
   defp resume(%{wit_wait: _} = state, now),
@@ -177,14 +183,14 @@ defmodule MirrorNeuron.Sandbox.WitModelWait do
            value
        )
        when is_binary(id) and byte_size(id) in 1..128 and is_integer(ms) and ms in 1..86_400_000 and
-              purpose in ["llm", "embedding"] and
+              purpose in ["llm", "embedding", "skill"] and
               phase in ["preparing", "downloading", "loading", "waiting"] do
     percent = value["percent"]
 
     receipt = %{
       "preparation_id" => id,
       "timeout_ms" => ms,
-      "kind" => "model",
+      "kind" => if(purpose == "skill", do: "dependencies", else: "model"),
       "purpose" => purpose,
       "phase" => phase,
       "percent" => if(is_number(percent) and percent >= 0 and percent <= 100, do: percent)

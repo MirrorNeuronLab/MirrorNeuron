@@ -1530,6 +1530,19 @@ consumed by downstream Python workers.
 
 A Wasmtime command reports progress with agent beacons bound to its executor process. Core accounts for the full output stream against its byte budget and routes SDK data results separately from truncated diagnostic text. The workflow graph owns event and completion authority.
 
+Before a Docker or Native step, Core asks the node's SDK to prepare what the step
+was promised at launch: its Agent Skill files and, for a deferred worker, its
+image and sandbox. The step reports `runtime_preparation_started` and
+`runtime_preparation_finished` with kind `dependencies`, and its time limit starts
+afterwards. When a run attempt ends, Core releases the skills it held and retries a
+release that fails. A paused run keeps them.
+
+The `mirror-neuron:run/agent-skill-control@1.0.0` import (`available`, `load`,
+`unload`) needs the `agent-skills.load` grant. The SDK allows a load only if the
+Job's blueprint enabled `dynamic_skills`, the blueprint and the node's catalog both
+list the skill, and an air-gapped Job loads only air-gapped skills. A run records
+`agent_skill_loaded` and `agent_skill_unloaded` with the skill's name and commit.
+
 A Wasmtime `microservice` skill import requires the selected component, its digest and an individual method grant. Core resolves `service` against the executing job’s `runtime.models` and supplies that recipe to the native SDK alongside the job and run identity. The SDK manages the Docker service on the admitted node.
 
 ## Asynchronous WIT waits

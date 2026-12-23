@@ -35,6 +35,17 @@ interface agent-skills {
     run: func(skill: string, argv: list<string>, options-json: string) -> result<string, string>;
 }
 
+/// Skills from the operator's catalog, for a step with the agent-skills.load capability in a
+/// blueprint that sets `dynamic_skills.enabled`. Otherwise every call is refused. A loaded
+/// skill is used through agent-skills until it is unloaded or the run attempt ends.
+interface agent-skill-control {
+    /// {"skills": [{"name", "description", "loaded"}], "max_loaded"}
+    available: func() -> result<string, string>;
+    /// {"name", "commit", "changed"}
+    load: func(skill: string) -> result<string, string>;
+    unload: func(skill: string) -> result<string, string>;
+}
+
 /// Functions a pip or npm dependency exports to this step (`exports` in dependencies.json,
 /// selected by `package_exports`). `args-json` is {"args": [...], "kwargs": {...}}; JavaScript
 /// takes positional args only. The result is the function's JSON return value.
@@ -48,5 +59,6 @@ world worker {
     import approvals;
     import mailbox;
     import agent-skills;
+    import agent-skill-control;
     import packages;
 }

@@ -5,6 +5,7 @@ defmodule MirrorNeuron.Runner.DockerWorker.Workspace do
 
   alias MirrorNeuron.Runner.DockerCommand
   alias MirrorNeuron.Runner.DockerWorker.{Context, Execution, Sandbox, Settings}
+  alias MirrorNeuron.Runner.StepPreparation
 
   @root "/mn/job"
 
@@ -15,7 +16,8 @@ defmodule MirrorNeuron.Runner.DockerWorker.Workspace do
     remote_dir = remote_dir(base_dir, opts)
     workdir = workdir(config, remote_dir)
 
-    with {:ok, sandbox} <- Sandbox.ensure(Keyword.fetch!(opts, :job_id), config) do
+    with :ok <- StepPreparation.ensure(config, opts),
+         {:ok, sandbox} <- Sandbox.ensure(Keyword.fetch!(opts, :job_id), config) do
       opts = Keyword.merge(opts, docker_sandbox: sandbox, docker_invocation_dir: remote_dir)
       environment = Context.runtime_env(workdir, remote_dir, sandbox, config, opts)
 

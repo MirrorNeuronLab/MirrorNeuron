@@ -128,6 +128,14 @@ defmodule MirrorNeuron.Runtime.RunnerResourcesTest do
     assert request["operation"] == "release_run_models"
   end
 
+  test "skill cleanup names the run and its attempt" do
+    assert :ok = RunnerResources.release_run_skills("run", "run:2")
+    assert_receive {:native_resource_cleanup, request}
+    assert request["operation"] == "release_run_skills"
+    assert {request["run_id"], request["attempt_id"]} == {"run", "run:2"}
+    assert {:error, :invalid_run_id} = RunnerResources.release_run_skills("")
+  end
+
   test "unload failure does not prevent cleanup of other native resources" do
     parent = self()
 
@@ -149,6 +157,7 @@ defmodule MirrorNeuron.Runtime.RunnerResourcesTest do
 
     assert {:ok, _result} = RunnerResources.cleanup_native_resources_with_result("run-busy")
     assert_receive {:cleanup_operation, "release_run_models"}
+    assert_receive {:cleanup_operation, "release_run_skills"}
     assert_receive {:cleanup_operation, "cleanup"}
   end
 

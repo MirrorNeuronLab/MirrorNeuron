@@ -5,7 +5,7 @@ defmodule MirrorNeuron.Sandbox.WitServices do
   alias MirrorNeuron.Runtime.Interactions
   alias MirrorNeuron.Runner.Native.Context
   alias MirrorNeuron.Sandbox.Wasmtime
-  alias MirrorNeuron.Sandbox.WitModelWait
+  alias MirrorNeuron.Sandbox.{WitAgentSkills, WitModelWait}
   alias MirrorNeuron.Sandbox.WitApprovalWait
   alias MirrorNeuron.Sandbox.WitArtifacts, as: Artifacts
 
@@ -34,6 +34,7 @@ defmodule MirrorNeuron.Sandbox.WitServices do
     native = %{
       skills: config["wit_skills"] || [],
       agent_skills: config["agent_skills"] || [],
+      load_skills: "agent-skills.load" in (config["wasm_capabilities"] || []),
       package_exports: config["package_exports"] || %{},
       timeout_seconds: config["timeout_seconds"],
       executor: node(),
@@ -74,13 +75,19 @@ defmodule MirrorNeuron.Sandbox.WitServices do
 
         is_reference(wit_ref) and
             (key == "model.generate-json" or String.starts_with?(key, "skill.") or
-               key in ["agent-skills.run", "packages.call"]) ->
+               key in ["agent-skills.run", "agent-skill-control.load", "packages.call"]) ->
           sdk_node = if key == "model.generate-json", do: coordinator, else: native.executor
           timeout = MirrorNeuron.Runner.Native.Beacons.timeout_ms(config)
 
-          WitModelWait.run(runner, wit_ref, sdk_node, timeout, fn id ->
-            dispatch.(key, args, id)
-          end)
+          reply =
+            WitModelWait.run(runner, wit_ref, sdk_node, timeout, fn id ->
+              dispatch.(key, args, id)
+            end)
+
+          WitAgentSkills.announce(runner, wit_ref, key, reply)
+
+        is_reference(wit_ref) and key == "agent-skill-control.unload" ->
+          WitAgentSkills.announce(runner, wit_ref, key, dispatch.(key, args, nil))
 
         true ->
           dispatch.(key, args, nil)
@@ -124,8 +131,12 @@ defmodule MirrorNeuron.Sandbox.WitServices do
         {"packages.call", arguments} ->
           MirrorNeuron.Sandbox.WitPackages.call(record, scope, arguments, native)
 
-        {"agent-skills." <> operation, arguments} ->
-          MirrorNeuron.Sandbox.WitAgentSkills.call(record, scope, operation, arguments, native)
+        {"agent-skills." <> operation, arguments} when operation in ~w(list read run) ->
+          WitAgentSkills.call(record, scope, operation, arguments, native)
+
+        {"agent-skill-control." <> operation, arguments}
+        when operation in ~w(available load unload) ->
+          WitAgentSkills.call(record, scope, operation, arguments, native)
 
         {"skill." <> operation, [input]}
         when is_binary(input) and byte_size(input) <= 2_000_000 ->
@@ -320,7 +331,7 @@ defmodule MirrorNeuron.Sandbox.WitServices do
   defp dispatch_timeout(_, id) when is_binary(id), do: :infinity
   defp dispatch_timeout("approvals.await", _), do: :infinity
   defp dispatch_timeout("skill." <> _, _), do: model_timeout_ms() + 5_000
-  defp dispatch_timeout("agent-skills." <> _, _), do: model_timeout_ms() + 5_000
+  defp dispatch_timeout("agent-skill" <> _, _), do: model_timeout_ms() + 5_000
   defp dispatch_timeout("packages." <> _, _), do: model_timeout_ms() + 5_000
   defp dispatch_timeout("model.generate-json", _), do: model_timeout_ms() + 5_000
   defp dispatch_timeout(_, _), do: 100_000

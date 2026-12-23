@@ -49,7 +49,12 @@ impl Host {
             // continuations, with the enclosing step and control fences.
             let timeout = (!matches!(
                 service,
-                "model" | "skill" | "approvals" | "agent-skills" | "packages"
+                "model"
+                    | "skill"
+                    | "approvals"
+                    | "agent-skills"
+                    | "agent-skill-control"
+                    | "packages"
             ))
             .then_some(Duration::from_secs(100));
             self.broker.set_read_timeout(timeout)?;
@@ -257,6 +262,20 @@ fn link_services(linker: &mut Linker<Host>) -> wasmtime::Result<()> {
                 .request("agent-skills", "run", json!([skill, argv, options])))
         },
     )?;
+    let mut control = linker.instance("mirror-neuron:run/agent-skill-control@1.0.0")?;
+    control.func_wrap("available", |mut s: StoreContextMut<Host>, (): ()| {
+        Ok(s.data_mut()
+            .request("agent-skill-control", "available", json!([])))
+    })?;
+    for op in ["load", "unload"] {
+        control.func_wrap(
+            op,
+            move |mut s: StoreContextMut<Host>, (skill,): (String,)| {
+                Ok(s.data_mut()
+                    .request("agent-skill-control", op, json!([skill])))
+            },
+        )?;
+    }
     for (name, ops) in [
         ("approvals", &["request", "status"][..]),
         ("mailbox", &["list", "send", "acknowledge"][..]),

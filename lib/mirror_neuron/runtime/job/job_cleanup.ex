@@ -26,7 +26,7 @@ defmodule MirrorNeuron.Runtime.JobCleanup do
 
     resources =
       if detail(job, "status") in ["completed", "failed", "cancelled", "deleted"] do
-        model_args =
+        attempt_args =
           if is_binary(detail(job, "attempt_id")),
             do: [job_id, detail(job, "attempt_id")],
             else: [job_id]
@@ -34,7 +34,8 @@ defmodule MirrorNeuron.Runtime.JobCleanup do
         [
           commands,
           {RunnerResources, :stop_run_workers, "prepared workers", [job_id]},
-          {RunnerResources, :release_run_models, "model residency", model_args}
+          {RunnerResources, :release_run_models, "model residency", attempt_args},
+          {RunnerResources, :release_run_skills, "skill residency", attempt_args}
         ]
       else
         [commands]

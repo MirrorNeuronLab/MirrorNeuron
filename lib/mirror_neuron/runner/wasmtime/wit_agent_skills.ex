@@ -2,9 +2,13 @@ defmodule MirrorNeuron.Sandbox.WitAgentSkills do
   @moduledoc """
   Route `mirror-neuron:run/agent-skills` calls to the invoking executor's native SDK.
 
-  The SDK reads the Job's current skill lock and loaded set on every call, so a public
-  skill added or unloaded after the Job was prepared takes effect on the next call. This
+  The SDK reads the Job's current skill lock and enabled set on every call, so a public
+  skill added or turned off after the Job was prepared takes effect on the next call. It
+  loads a skill's files on first use, for the run attempt that Core names here. This
   module only checks the request shape and forwards the step's `agent_skills` selection.
+
+  `mirror-neuron:run/agent-skill-control` calls take the same route. The SDK decides which
+  catalog skills the Job's blueprint allows, and the run records what was loaded.
   """
   alias MirrorNeuron.Artifacts.SharedStorage
   alias MirrorNeuron.ModelServices.Commands
@@ -15,13 +19,17 @@ defmodule MirrorNeuron.Sandbox.WitAgentSkills do
   def call(record, scope, operation, arguments, native) do
     with true <- valid?(operation, arguments),
          {:ok, arguments} <- decode(operation, arguments),
-         selected when is_list(selected) and selected != [] <- native[:agent_skills] do
+         selected when is_list(selected) <- native[:agent_skills] || [],
+         load? = native[:load_skills] == true,
+         true <- load? or selected != [] do
       command =
         %{
           "kind" => "wit_agent_skill",
           "scope" => scope,
+          "attempt_id" => record["attempt_id"],
           "run_data_ref" => SharedStorage.run_data_ref(record),
           "selected" => selected,
+          "load_granted" => load?,
           "pip_declared" => pip_declared?(record),
           "operation" => operation,
           "arguments" => arguments,
@@ -58,7 +66,25 @@ defmodule MirrorNeuron.Sandbox.WitAgentSkills do
     end
   end
 
-  defp valid?("list", []), do: true
+  @doc "Record a catalog skill that was just loaded or unloaded as an event of the run."
+  def announce(runner, ref, "agent-skill-control." <> operation, {:ok, value} = reply) do
+    case Jason.decode(value) do
+      {:ok, %{"changed" => true, "name" => name, "commit" => commit}} ->
+        send(runner, {:wit_model_status, ref, {:skill, operation, name, commit}})
+
+      _ ->
+        :ok
+    end
+
+    reply
+  end
+
+  def announce(_runner, _ref, _key, reply), do: reply
+
+  defp valid?(operation, []) when operation in ["list", "available"], do: true
+
+  defp valid?(operation, [skill]) when operation in ["load", "unload"],
+    do: is_binary(skill) and byte_size(skill) <= 64
 
   defp valid?("read", [skill, path]),
     do: is_binary(skill) and is_binary(path) and byte_size(skill) <= 64 and byte_size(path) <= 512

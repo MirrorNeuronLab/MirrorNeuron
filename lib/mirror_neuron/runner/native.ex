@@ -13,6 +13,7 @@ defmodule MirrorNeuron.Runner.Native do
   alias MirrorNeuron.Runner.Native.PythonEnvironment
   alias MirrorNeuron.Runner.Native.Uploads
   alias MirrorNeuron.Runner.Sandbox
+  alias MirrorNeuron.Runner.StepPreparation
 
   defdelegate terminate_job(job_id), to: Ownership
   defdelegate terminate_agents(job_id, agent_ids), to: Ownership
@@ -38,6 +39,7 @@ defmodule MirrorNeuron.Runner.Native do
 
     try do
       with :ok <- Uploads.copy_uploads(base_dir, config, opts),
+           :ok <- StepPreparation.ensure(config, opts),
            {:ok, python_env} <- PythonEnvironment.ensure_python_environment(config, opts),
            :ok <- Context.write_runtime_files(base_dir, message, opts),
            {:ok, isolation} <- Sandbox.isolation(config, base_dir),

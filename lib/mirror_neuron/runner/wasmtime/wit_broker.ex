@@ -1,7 +1,7 @@
 defmodule MirrorNeuron.Sandbox.WitBroker do
   @moduledoc "Private framed channel between the native Wasmtime linker and the current invocation."
   @budget 16 * 1024 * 1024
-  @grants ~w(artifacts.import-block artifacts.read artifacts.verify artifacts.commit artifacts.commit-json artifacts.static-report artifacts.publish approvals.request approvals.status model.generate-json mailbox.send mailbox.list mailbox.attachment mailbox.acknowledge agent-skills.list agent-skills.read agent-skills.run packages.call)
+  @grants ~w(artifacts.import-block artifacts.read artifacts.verify artifacts.commit artifacts.commit-json artifacts.static-report artifacts.publish approvals.request approvals.status model.generate-json mailbox.send mailbox.list mailbox.attachment mailbox.acknowledge agent-skills.list agent-skills.read agent-skills.run agent-skills.load packages.call)
   @skill_grant ~r/\Askill\.[a-z]+(?:-[a-z]+)*\.[a-z]+(?:-[a-z]+)*\z/
 
   def validate(grants) when is_list(grants) do
@@ -70,7 +70,7 @@ defmodule MirrorNeuron.Sandbox.WitBroker do
           when is_binary(service) and is_binary(op) and is_list(args) ->
             key = service <> "." <> op
 
-            if key in grants,
+            if grant(service, key) in grants,
               do: reply(fn -> dispatch.(key, args) end),
               else: %{"error" => "Capability denied"}
 
@@ -88,6 +88,10 @@ defmodule MirrorNeuron.Sandbox.WitBroker do
       with :ok <- :gen_tcp.send(peer, bounded), do: serve(peer, grants, dispatch)
     end
   end
+
+  # One capability covers seeing, loading and unloading catalog skills.
+  defp grant("agent-skill-control", _), do: "agent-skills.load"
+  defp grant(_, key), do: key
 
   defp reply(fun) do
     case fun.() do
