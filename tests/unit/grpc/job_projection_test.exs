@@ -152,6 +152,38 @@ defmodule MirrorNeuron.Grpc.JobProjectionTest do
     assert byte_size(Jason.encode!(schedule)) < 10_000
   end
 
+  test "only a failed run's detail says why it failed" do
+    error = %{
+      "schema_version" => "mn.error.v1",
+      "code" => "runtime.service.delivery_exhausted",
+      "desc" => "Command exited with code 7"
+    }
+
+    record = %{
+      "job_id" => "run-1",
+      "stable_job_id" => "job-1",
+      "status" => "failed",
+      "result" => %{"status" => "failed", "error" => error, "output" => "private output"}
+    }
+
+    detail = JobProjection.run_detail(record, "run-1")
+    assert detail["failure"] == error
+    refute Map.has_key?(detail, "result")
+    refute Map.has_key?(JobProjection.run_record(record), "failure")
+
+    for status <- ~w(completed cancelled) do
+      detail = JobProjection.run_detail(%{record | "status" => status}, "run-1")
+      refute Map.has_key?(detail, "failure")
+    end
+
+    for result <- [nil, %{}, %{"error" => nil}] do
+      refute Map.has_key?(
+               JobProjection.run_detail(%{record | "result" => result}, "run-1"),
+               "failure"
+             )
+    end
+  end
+
   test "job detail exposes bounded native ownership without cleanup capabilities" do
     detail =
       JobProjection.detail(%{

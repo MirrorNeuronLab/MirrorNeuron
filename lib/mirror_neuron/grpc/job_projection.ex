@@ -88,6 +88,7 @@ defmodule MirrorNeuron.Grpc.JobProjection do
     record
     |> run(run_id)
     |> put_live_workflow(run_id)
+    |> put_failure(record)
     |> Map.put("placement", MirrorNeuron.Grpc.RunPlacement.read(record, run_id))
     |> Map.put(
       "controls",
@@ -97,6 +98,12 @@ defmodule MirrorNeuron.Grpc.JobProjection do
       end
     )
   end
+
+  # Finalization saves a bounded, redacted error envelope. The rest of the result stays private.
+  defp put_failure(%{"status" => "failed"} = run, %{"result" => %{"error" => %{} = error}}),
+    do: Map.put(run, "failure", error)
+
+  defp put_failure(run, _record), do: run
 
   # The fenced running summary follows the coordinator between durable job writes.
   # Terminal runs have their own immutable, generation-bound ledger.
