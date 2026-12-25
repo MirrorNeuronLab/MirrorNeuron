@@ -25,13 +25,7 @@ COPY --from=sandbox-launcher /usr/local/bin/node /usr/local/bin/
 COPY --from=sandbox-launcher /opt/mn-sandbox /opt/mn-sandbox
 ENV PATH="/usr/local/bin:${PATH}"
 
-ARG CORE_RELEASE_TAG=""
-ARG CORE_REVISION=""
 ARG ERL_AFLAGS=""
-
-LABEL org.opencontainers.image.title="MirrorNeuron Core" \
-      org.opencontainers.image.version="${CORE_RELEASE_TAG}" \
-      org.opencontainers.image.revision="${CORE_REVISION}"
 
 # Install system dependencies
 ARG DEBIAN_MIRROR=http://deb.debian.org
@@ -127,6 +121,13 @@ COPY . .
 
 # Compile the application
 RUN mix compile
+
+# These change with every release. Keep them last so the layers above are reused.
+ARG CORE_RELEASE_TAG=""
+ARG CORE_REVISION=""
+LABEL org.opencontainers.image.title="MirrorNeuron Core" \
+      org.opencontainers.image.version="${CORE_RELEASE_TAG}" \
+      org.opencontainers.image.revision="${CORE_REVISION}"
 
 EXPOSE 50051 4369 4370
 
