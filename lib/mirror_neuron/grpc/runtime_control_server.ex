@@ -97,6 +97,7 @@ defmodule MirrorNeuron.Grpc.RuntimeControlServer do
 
     with_channel(target, fn channel ->
       outgoing = Stub.job_ui(channel, timeout: :infinity, metadata: metadata)
+      cancel_with_caller(outgoing)
 
       sender =
         Task.async(fn ->
@@ -113,6 +114,20 @@ defmodule MirrorNeuron.Grpc.RuntimeControlServer do
       after
         Task.shutdown(sender, :brutal_kill)
         GRPC.Stub.cancel(outgoing)
+      end
+    end)
+  end
+
+  # A browser that leaves kills this process before its own cleanup can run, and the
+  # shared channel stays open. Another process has to end the stream to the page.
+  defp cancel_with_caller(outgoing) do
+    caller = self()
+
+    spawn(fn ->
+      reference = Process.monitor(caller)
+
+      receive do
+        {:DOWN, ^reference, _, _, _} -> GRPC.Stub.cancel(outgoing)
       end
     end)
   end

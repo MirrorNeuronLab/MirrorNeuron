@@ -46,6 +46,12 @@ defmodule MirrorNeuron.Grpc.NativeRuntimeRPCTest do
       MirrorNeuron.Grpc.Auth.authorize_runtime!(stream)
 
       Enum.each(frames, fn
+        # A page that says something once and then stays quiet.
+        %RuntimeFrame{kind: "request", request: %{action: "quiet"}} ->
+          GRPC.Server.send_reply(stream, %RuntimeFrame{kind: "ready", version: 1})
+          send(:quiet_page_test, {:quiet_page, self()})
+          Process.sleep(:infinity)
+
         %RuntimeFrame{kind: "request", request: request} ->
           GRPC.Server.send_reply(stream, %RuntimeFrame{
             kind: "ready",
@@ -154,6 +160,25 @@ defmodule MirrorNeuron.Grpc.NativeRuntimeRPCTest do
 
     assert {:error, error} = finish(Stub.job_ui(channel, rpc), [first])
     assert error.status == GRPC.Status.invalid_argument()
+  end
+
+  test "leaving a quiet job page ends its stream to the owner", %{
+    channel: channel,
+    runtime_rpc: rpc
+  } do
+    # Nothing times out an open page, so only the disconnect can end this stream.
+    Process.register(self(), :quiet_page_test)
+    request = %RuntimeRequest{version: 1, action: "quiet", arguments_json: "{}"}
+    frame = %RuntimeFrame{kind: "request", request: request, version: 1}
+    ui = channel |> Stub.job_ui(rpc) |> GRPC.Stub.send_request(frame)
+    assert {:ok, replies} = GRPC.Stub.recv(ui, timeout: 5_000)
+    assert [{:ok, %RuntimeFrame{kind: "ready"}}] = Enum.take(replies, 1)
+    assert_receive {:quiet_page, page}, 5_000
+    owner = Process.monitor(page)
+    refute_receive {:DOWN, ^owner, _, _, _}, 200
+
+    GRPC.Stub.cancel(ui)
+    assert_receive {:DOWN, ^owner, _, _, _}, 5_000
   end
 
   defp finish(stream, frames) do
