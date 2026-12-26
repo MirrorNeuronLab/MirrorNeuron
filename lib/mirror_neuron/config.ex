@@ -103,8 +103,31 @@ defmodule MirrorNeuron.Config do
 
   def prod?, do: env() == "prod"
 
+  @log_levels Map.new(~w(critical debug error info warning)a, &{Atom.to_string(&1), &1})
+
+  @doc """
+  The log level set by `MN_LOG_LEVEL`, or `nil` when it is unset.
+
+  Core passes the variable on to workers. Their configuration accepts only these names,
+  so Core refuses any other value at startup.
+  """
+  def log_level do
+    case optional_raw("MN_LOG_LEVEL") do
+      nil ->
+        nil
+
+      name when is_map_key(@log_levels, name) ->
+        @log_levels[name]
+
+      _ ->
+        raise ArgumentError,
+              "MN_LOG_LEVEL must be one of #{Enum.join(Map.keys(@log_levels), ", ")}"
+    end
+  end
+
   def validate! do
     validate_mirror_neuron_env!()
+    log_level()
     validate_port!("MN_GRPC_PORT", integer("MN_GRPC_PORT", :grpc_port))
     validate_redis_config!()
     validate_queue_limits!()

@@ -74,6 +74,7 @@ defmodule MirrorNeuron.JobBackup do
     with :ok <- validate_schema(backup),
          {:ok, runtime} <- runtime_section(backup),
          {:ok, old_job} <- runtime_job(runtime),
+         :ok <- validate_events(runtime),
          {:ok, old_job_id} <- source_job_id(backup, old_job),
          {:ok, target_blueprint_id} <- target_blueprint_id(backup, old_job, opts),
          {:ok, run_id} <- target_run_id(backup, opts),
@@ -134,6 +135,13 @@ defmodule MirrorNeuron.JobBackup do
 
   defp runtime_job(%{"job" => job}) when is_map(job), do: {:ok, job}
   defp runtime_job(_runtime), do: {:error, "backup is missing runtime/job.json"}
+
+  # Checked before the restore writes anything.
+  defp validate_events(runtime) do
+    if is_list(Map.get(runtime, "events", [])),
+      do: :ok,
+      else: {:error, "runtime/events.jsonl must contain events"}
+  end
 
   defp source_job_id(backup, job) do
     value =
@@ -284,26 +292,41 @@ defmodule MirrorNeuron.JobBackup do
         new_job_id
       ])
 
-    with :ok <- prepare_bundle_root(root),
-         :ok <- write_bundle_files(root, bundle_files),
-         :ok <- annotate_manifest_file(root, blueprint_id, run_id),
-         {:ok, bundle} <- JobBundle.load_filesystem_path(root) do
-      {:ok, bundle}
+    # An existing root belongs to another restore, so only clean up after this
+    # one has claimed it.
+    with :ok <- claim_bundle_root(root) do
+      with :ok <- write_bundle_files(root, bundle_files),
+           :ok <- annotate_manifest_file(root, blueprint_id, run_id),
+           {:ok, bundle} <- JobBundle.load_filesystem_path(root) do
+        {:ok, bundle}
+      else
+        error ->
+          File.rm_rf(root)
+          error
+      end
     end
   end
 
-  defp prepare_bundle_root(root) do
-    if File.exists?(root) do
-      {:error, "restore bundle cache already exists for generated job id"}
-    else
-      File.mkdir_p!(Path.join(root, "payloads"))
-      :ok
+  defp claim_bundle_root(root) do
+    File.mkdir_p!(Path.dirname(root))
+
+    case File.mkdir(root) do
+      :ok ->
+        :ok
+
+      {:error, :eexist} ->
+        {:error, "restore bundle cache already exists for generated job id"}
+
+      {:error, reason} ->
+        {:error, "could not create the restore bundle cache: #{:file.format_error(reason)}"}
     end
   rescue
     error -> {:error, Exception.message(error)}
   end
 
   defp write_bundle_files(root, bundle_files) do
+    File.mkdir_p!(Path.join(root, "payloads"))
+
     Enum.reduce_while(bundle_files, :ok, fn {relative_path, contents}, :ok ->
       case safe_relative_path(relative_path) do
         {:ok, safe_path} ->
@@ -407,8 +430,7 @@ defmodule MirrorNeuron.JobBackup do
     end
   end
 
-  defp persist_restored_events(events, old_job_id, new_job_id, run_id, provenance)
-       when is_list(events) do
+  defp persist_restored_events(events, old_job_id, new_job_id, run_id, provenance) do
     restored =
       events
       |> Enum.map(&rewrite_ids(&1, old_job_id, new_job_id, source_run_id(provenance), run_id))
@@ -424,9 +446,6 @@ defmodule MirrorNeuron.JobBackup do
 
     RedisStore.replace_job_events(new_job_id, restored)
   end
-
-  defp persist_restored_events(_events, _old_job_id, _new_job_id, _run_id, _provenance),
-    do: {:error, "runtime/events.jsonl must contain events"}
 
   defp start_paused_recovery(new_job_id) do
     {:ok,
@@ -538,6 +557,9 @@ defmodule MirrorNeuron.JobBackup do
     trimmed = String.trim(value)
     if trimmed == "", do: nil, else: trimmed
   end
+
+  # `nil` is an atom, so it would otherwise become the ID "nil".
+  defp non_empty_string(nil), do: nil
 
   defp non_empty_string(value) when is_atom(value),
     do: value |> Atom.to_string() |> non_empty_string()

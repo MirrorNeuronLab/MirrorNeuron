@@ -178,7 +178,7 @@ defmodule MirrorNeuron.Config.Schema do
   end
 
   def app_env do
-    excluded = MapSet.new([:mn_env, :home, :log_level, :api_host, :api_port])
+    excluded = MapSet.new([:mn_env, :home, :api_host, :api_port])
 
     specs()
     |> Enum.reject(&MapSet.member?(excluded, &1.key))

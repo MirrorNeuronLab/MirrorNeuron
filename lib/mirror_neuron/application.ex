@@ -10,6 +10,9 @@ defmodule MirrorNeuron.Application do
     MirrorNeuron.Cluster.RuntimeIdentity.validate!()
     Config.validate!()
 
+    # Unset keeps the quieter build default: at `info` Core logs every gRPC call.
+    if level = Config.log_level(), do: Logger.configure(level: level)
+
     cluster_hosts =
       "MN_CLUSTER_NODES"
       |> Config.string(:cluster_nodes)
