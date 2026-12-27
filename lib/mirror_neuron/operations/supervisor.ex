@@ -15,6 +15,8 @@ defmodule MirrorNeuron.Operations.Supervisor do
            {Runner, operation_id}
          ) do
       {:ok, _pid} -> :ok
+      # Another runner already owns the operation.
+      :ignore -> :ok
       {:error, {:already_started, _pid}} -> :ok
       {:error, reason} -> {:error, reason}
     end

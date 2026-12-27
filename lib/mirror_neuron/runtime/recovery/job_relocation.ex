@@ -368,13 +368,15 @@ defmodule MirrorNeuron.Runtime.JobRelocation do
 
       journal = Map.put(definition["relocation"], "data_sha256", data_digest(inventory))
 
-      {:ok, saved} =
-        RedisStore.persist_job_definition(
-          definition["job_id"],
-          Map.put(definition, "relocation", journal)
-        )
-
-      saved
+      # A long export can outlive its start gate. An abort in the meantime has to win.
+      case RedisStore.compare_job_definition(
+             definition["job_id"],
+             definition["revision"],
+             Map.put(definition, "relocation", journal)
+           ) do
+        {:ok, saved} -> saved
+        _ -> raise ArgumentError, "source definition changed during its export"
+      end
     else
       definition
     end
@@ -483,7 +485,7 @@ defmodule MirrorNeuron.Runtime.JobRelocation do
       |> Map.update!("revision", &(&1 + 1))
       |> Map.put("updated_at", MirrorNeuron.Runtime.timestamp())
 
-    RedisStore.persist_job_definition(definition["job_id"], updated)
+    RedisStore.compare_job_definition(definition["job_id"], definition["revision"], updated)
   end
 
   defp summary(definition), do: Map.take(definition, ~w(job_id status owner_node relocation))

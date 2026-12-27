@@ -17,11 +17,13 @@ defmodule MirrorNeuron.OperationStoreTest do
         assert :ok = OperationStore.claim_runner(operation_id, "runner-a", 5_000)
         assert {:error, :claimed} = OperationStore.claim_runner(operation_id, "runner-b", 5_000)
 
-        assert {:ok, _item, _event} = OperationStore.start_item(operation_id, hd(targets))
+        assert {:ok, _item, _event} =
+                 OperationStore.start_item(operation_id, "runner-a", hd(targets))
 
         assert {:ok, _item, _event} =
                  OperationStore.finish_item(
                    operation_id,
+                   "runner-a",
                    hd(targets),
                    "cancellation_pending",
                    %{"message" => "cleanup queued"}

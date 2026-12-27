@@ -189,6 +189,73 @@ defmodule MirrorNeuron.Persistence.RedisStore.DeploymentsTest do
              ])
   end
 
+  test "reads repair indexes whose records are gone and skip unreadable ones", %{
+    namespace: namespace
+  } do
+    suspend_retention()
+    deployment = &redis_key(namespace, ["deployment" | &1])
+    key = "reads-#{System.unique_integer([:positive])}"
+
+    for id <- ["gone", "broken", "foreign", "kept"] do
+      {:ok, _} = RedisStore.persist_deployment(id, %{"deployment_key" => "#{key}-#{id}"})
+    end
+
+    for version <- [10, 9, 3, 2, 1],
+        do: {:ok, _} = RedisStore.persist_job_version(key, version, %{"job_id" => "job"})
+
+    Redix.command!(MirrorNeuron.Redis.Connection, [
+      "DEL",
+      deployment.(["gone"]),
+      deployment.(["key", key, "version", "3"])
+    ])
+
+    for {parts, value} <- [
+          {["broken"], "not-json"},
+          {["foreign"], ~s({"deployment_id":"another"})},
+          {["key", key, "version", "2"], "[]"},
+          {["key", key, "version", "1"], ~s({"version":"7"})}
+        ],
+        do: Redix.command!(MirrorNeuron.Redis.Connection, ["SET", deployment.(parts), value])
+
+    assert {:error, "deployment gone was not found"} = RedisStore.fetch_deployment("gone")
+    assert {:error, :invalid_deployment} = RedisStore.fetch_deployment("foreign")
+    assert {:error, _} = RedisStore.fetch_deployment_ref("broken")
+    assert {:error, _} = RedisStore.fetch_deployment_by_key("#{key}-broken")
+    assert {:error, _} = RedisStore.fetch_deployment_by_key("#{key}-gone")
+    assert {:error, _} = RedisStore.fetch_deployment_ref("unknown")
+
+    assert {:ok, %{"deployment_id" => "kept"}} = RedisStore.fetch_deployment_ref("#{key}-kept")
+    assert {:ok, %{"deployment_id" => "kept"}} = RedisStore.fetch_deployment_ref("kept")
+    assert {:ok, [%{"deployment_id" => "kept"}]} = RedisStore.list_deployments()
+
+    assert {:error, :invalid_deployment_version} = RedisStore.fetch_job_version(key, 2)
+    assert {:error, :invalid_deployment_version} = RedisStore.fetch_job_version(key, 1)
+    # Versions are numbers: 10 comes after 9.
+    assert {:ok, versions} = RedisStore.list_job_versions(key)
+    assert Enum.map(versions, & &1["version"]) == ["9", "10"]
+
+    members = fn parts ->
+      Redix.command!(MirrorNeuron.Redis.Connection, ["SMEMBERS", redis_key(namespace, parts)])
+      |> Enum.sort()
+    end
+
+    # Only the missing records leave the indexes. Unreadable ones stay for repair.
+    assert members.(["deployments"]) == ["broken", "foreign", "kept"]
+    assert members.(["deployment", "key", key, "versions"]) == ["1", "10", "2", "9"]
+  end
+
+  test "a key that points at another key's deployment is dropped", %{namespace: namespace} do
+    {:ok, _} = RedisStore.persist_deployment("owner", %{"deployment_key" => "right"})
+    pointer = redis_key(namespace, ["deployment", "key", "wrong", "current"])
+    Redix.command!(MirrorNeuron.Redis.Connection, ["SET", pointer, "owner"])
+
+    assert {:error, "deployment wrong was not found"} =
+             RedisStore.fetch_deployment_by_key("wrong")
+
+    assert Redix.command!(MirrorNeuron.Redis.Connection, ["GET", pointer]) == nil
+    assert {:ok, %{"deployment_id" => "owner"}} = RedisStore.fetch_deployment_by_key("right")
+  end
+
   test "service discovery hides deployment candidates until promoted" do
     assert {:ok, _registered_service} =
              ServiceRegistry.register(%{

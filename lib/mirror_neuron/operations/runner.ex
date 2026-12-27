@@ -1,7 +1,9 @@
 defmodule MirrorNeuron.Operations.Runner do
   @moduledoc false
 
-  use GenServer
+  # Operations.Recovery starts a new runner for an open operation. A restart by the
+  # supervisor would repeat a finished one until the supervisor itself gives up.
+  use GenServer, restart: :temporary
 
   alias MirrorNeuron.Operations
   alias MirrorNeuron.Persistence.OperationStore
@@ -20,10 +22,10 @@ defmodule MirrorNeuron.Operations.Runner do
     case OperationStore.claim_runner(operation_id, owner, @runner_ttl_ms) do
       :ok ->
         send(self(), :run)
-        {:ok, %{operation_id: operation_id, owner: owner, task_ref: nil}}
+        {:ok, %{operation_id: operation_id, owner: owner, task: nil}}
 
       {:error, :claimed} ->
-        {:stop, :normal}
+        :ignore
 
       {:error, reason} ->
         {:stop, reason}
@@ -34,11 +36,11 @@ defmodule MirrorNeuron.Operations.Runner do
   def handle_info(:run, state) do
     task =
       Task.Supervisor.async_nolink(MirrorNeuron.Runtime.RecoveryTaskSupervisor, fn ->
-        run(state.operation_id)
+        run(state.operation_id, state.owner)
       end)
 
     Process.send_after(self(), :renew, @renew_interval_ms)
-    {:noreply, %{state | task_ref: task.ref}}
+    {:noreply, %{state | task: task}}
   end
 
   def handle_info(:renew, state) do
@@ -48,124 +50,131 @@ defmodule MirrorNeuron.Operations.Runner do
         {:noreply, state}
 
       _ ->
+        # Another runner takes over, so this one must not go on with the items.
+        Task.shutdown(state.task, :brutal_kill)
         {:stop, :normal, state}
     end
   end
 
-  def handle_info({ref, _result}, %{task_ref: ref} = state) do
+  def handle_info({ref, _result}, %{task: %Task{ref: ref}} = state) do
     Process.demonitor(ref, [:flush])
     OperationStore.release_runner(state.operation_id, state.owner)
     {:stop, :normal, state}
   end
 
-  def handle_info({:DOWN, ref, :process, _pid, _reason}, %{task_ref: ref} = state) do
+  def handle_info({:DOWN, ref, :process, _pid, _reason}, %{task: %Task{ref: ref}} = state) do
     OperationStore.release_runner(state.operation_id, state.owner)
     {:stop, :normal, state}
   end
 
-  defp run(operation_id) do
+  defp run(operation_id, owner) do
     with {:ok, operation} <- OperationStore.fetch(operation_id),
-         false <- OperationStore.terminal?(operation) do
-      operation = mark_running(operation)
+         false <- OperationStore.terminal?(operation),
+         {:ok, operation} <- mark_running(operation, owner) do
       opts = operation_opts(operation)
       limit = Operations.max_concurrency(operation["kind"])
 
       Task.Supervisor.async_stream_nolink(
         MirrorNeuron.Runtime.RecoveryTaskSupervisor,
-        pending_targets(operation),
-        fn target -> run_item(operation_id, operation["kind"], target, opts) end,
+        OperationStore.pending_targets(operation),
+        fn target -> run_item(operation_id, owner, operation["kind"], target, opts) end,
         max_concurrency: limit,
         ordered: false,
         timeout: :infinity
       )
       |> Stream.run()
 
-      finalize(operation_id)
+      finalize(operation_id, owner)
     else
       true -> :ok
       {:error, _reason} -> :ok
     end
   end
 
-  defp mark_running(%{"status" => "pending"} = operation) do
-    {:ok, next} =
-      OperationStore.update(operation["operation_id"], fn current ->
-        current
-        |> Map.put("status", "running")
-        |> Map.put("started_at", current["started_at"] || timestamp())
-      end)
-
-    _ = OperationStore.append_event(next["operation_id"], %{"type" => "operation_started"})
-    next
+  defp mark_running(%{"status" => "pending"} = operation, owner) do
+    with {:ok, next} <-
+           OperationStore.update(operation["operation_id"], owner, fn current ->
+             current
+             |> Map.put("status", "running")
+             |> Map.put("started_at", current["started_at"] || timestamp())
+           end) do
+      _ = OperationStore.append_event(next["operation_id"], %{"type" => "operation_started"})
+      {:ok, next}
+    end
   end
 
-  defp mark_running(operation), do: operation
+  defp mark_running(operation, _owner), do: {:ok, operation}
 
-  defp pending_targets(operation) do
-    items = Map.get(operation, "items", %{})
-
-    Enum.filter(operation["targets"], fn target ->
-      case Map.get(items, target["id"]) do
-        nil -> true
-        %{"status" => status} -> status in ["running", "deferred"]
-      end
-    end)
+  # An item whose start or result can't be saved stays pending, so a later runner takes it.
+  defp run_item(operation_id, owner, kind, target, opts) do
+    with {:ok, _item, _event} <- OperationStore.start_item(operation_id, owner, target) do
+      execute_item(operation_id, owner, kind, target, opts)
+    end
   end
 
-  defp run_item(operation_id, kind, target, opts) do
-    _ = OperationStore.start_item(operation_id, target)
-
+  defp execute_item(operation_id, owner, kind, target, opts) do
     case Operations.execute(kind, target, opts) do
       {status, result, error} ->
-        _ = OperationStore.finish_item(operation_id, target, to_string(status), result, error)
+        OperationStore.finish_item(
+          operation_id,
+          owner,
+          target,
+          to_string(status),
+          result,
+          error
+        )
 
       other ->
-        _ = OperationStore.finish_item(operation_id, target, "failed", %{}, inspect(other))
+        OperationStore.finish_item(operation_id, owner, target, "failed", %{}, inspect(other))
     end
   rescue
     error ->
-      _ =
-        OperationStore.finish_item(operation_id, target, "failed", %{}, Exception.message(error))
+      OperationStore.finish_item(
+        operation_id,
+        owner,
+        target,
+        "failed",
+        %{},
+        Exception.message(error)
+      )
   catch
     kind, reason ->
-      _ =
-        OperationStore.finish_item(
-          operation_id,
-          target,
-          "failed",
-          %{},
-          "#{kind}: #{inspect(reason)}"
-        )
+      OperationStore.finish_item(
+        operation_id,
+        owner,
+        target,
+        "failed",
+        %{},
+        "#{kind}: #{inspect(reason)}"
+      )
   end
 
-  defp finalize(operation_id) do
+  defp finalize(operation_id, owner) do
     with {:ok, operation} <- OperationStore.fetch(operation_id) do
       counters = OperationStore.counters(operation)
-      statuses = OperationStore.item_statuses(operation)
 
       status =
         cond do
-          Enum.any?(statuses, &(&1 == "deferred")) -> "waiting"
+          OperationStore.pending_targets(operation) != [] -> "waiting"
           counters["failed"] > 0 -> "completed_with_failures"
           true -> "completed"
         end
 
-      {:ok, next} =
-        OperationStore.update(operation_id, fn current ->
-          current
-          |> Map.put("status", status)
-          |> Map.put("counters", counters)
-          |> maybe_completed_at(status)
-        end)
-
       event_type = if status == "waiting", do: "operation_deferred", else: "operation_completed"
 
-      _ =
+      with {:ok, next} <-
+             OperationStore.update(operation_id, owner, fn current ->
+               current
+               |> Map.put("status", status)
+               |> Map.put("counters", counters)
+               |> maybe_completed_at(status)
+             end) do
         OperationStore.append_event(operation_id, %{
           "type" => event_type,
           "status" => status,
           "counters" => next["counters"]
         })
+      end
     end
   end
 

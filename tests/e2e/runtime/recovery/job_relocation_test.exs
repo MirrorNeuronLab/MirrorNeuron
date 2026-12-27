@@ -120,6 +120,24 @@ defmodule MirrorNeuron.Runtime.JobRelocationBoundaryTest do
              JobRelocation.command(%{next | action: "abort"})
   end
 
+  test "an abort during a slow export wins over its attestation", %{id: id, root: root} do
+    create_job(id, root)
+    move = relocation(id, to_string(node()), @peer)
+    peer_replies(fn _ -> %{} end)
+    assert {:error, :invalid_relocation_state} = JobRelocation.command(move)
+    # What the export read before its start gate ran out.
+    assert {:ok, %{"status" => "relocating"} = exporting} = StableJob.get(id)
+    assert {:ok, %{"status" => "active"}} = JobRelocation.command(%{move | action: "abort"})
+
+    assert_raise ArgumentError, "source definition changed during its export", fn ->
+      JobRelocation.attest_export(exporting, %{})
+    end
+
+    assert {:ok, %{"status" => "active", "relocation" => relocation}} = StableJob.get(id)
+    assert relocation["phase"] == "aborted"
+    refute relocation["data_sha256"]
+  end
+
   test "verified restore rehydrates terminal evidence and stays fenced until activation", %{
     id: id,
     root: root,

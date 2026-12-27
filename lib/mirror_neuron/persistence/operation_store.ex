@@ -74,12 +74,14 @@ defmodule MirrorNeuron.Persistence.OperationStore do
     end
   end
 
-  def update(operation_id, fun) when is_function(fun, 1) do
+  # Writes by a runner need its lease. A runner that was paused for longer than the lease
+  # would otherwise overwrite the results of the runner that took over.
+  def update(operation_id, owner, fun) when is_function(fun, 1) do
     with {:ok, operation} <- fetch(operation_id),
          next when is_map(next) <- fun.(operation),
          next <- Map.put(next, "updated_at", timestamp()),
-         {:ok, "OK"} <-
-           command(["SET", operation_key(operation_id), Jason.encode!(dehydrate(next))]) do
+         :ok <-
+           owned_set(operation_id, owner, operation_key(operation_id), dehydrate(next)) do
       {:ok, hydrate(next)}
     else
       {:error, _reason} = error -> error
@@ -87,7 +89,7 @@ defmodule MirrorNeuron.Persistence.OperationStore do
     end
   end
 
-  def start_item(operation_id, target) when is_map(target) do
+  def start_item(operation_id, owner, target) when is_map(target) do
     item_id = target_id(target)
     now = timestamp()
 
@@ -101,8 +103,7 @@ defmodule MirrorNeuron.Persistence.OperationStore do
       "error" => nil
     }
 
-    with {:ok, "OK"} <- command(["SET", item_key(operation_id, item_id), Jason.encode!(item)]),
-         {:ok, _} <- command(["SADD", items_key(operation_id), item_id]),
+    with :ok <- persist_item(operation_id, owner, item),
          {:ok, event} <-
            append_event(operation_id, %{
              "type" => "item_started",
@@ -113,7 +114,7 @@ defmodule MirrorNeuron.Persistence.OperationStore do
     end
   end
 
-  def finish_item(operation_id, target, status, result \\ %{}, error \\ nil)
+  def finish_item(operation_id, owner, target, status, result \\ %{}, error \\ nil)
       when is_map(target) and is_binary(status) do
     item_id = target_id(target)
     now = timestamp()
@@ -133,8 +134,7 @@ defmodule MirrorNeuron.Persistence.OperationStore do
         do: "item_deferred",
         else: "item_completed"
 
-    with {:ok, "OK"} <- command(["SET", item_key(operation_id, item_id), Jason.encode!(item)]),
-         {:ok, _} <- command(["SADD", items_key(operation_id), item_id]),
+    with :ok <- persist_item(operation_id, owner, item),
          {:ok, event} <-
            append_event(operation_id, %{
              "type" => event_type,
@@ -225,6 +225,46 @@ defmodule MirrorNeuron.Persistence.OperationStore do
       {:ok, 0} -> {:error, :not_owner}
       {:error, _reason} = error -> error
     end
+  end
+
+  defp persist_item(operation_id, owner, %{"item_id" => item_id} = item) do
+    with :ok <- owned_set(operation_id, owner, item_key(operation_id, item_id), item),
+         {:ok, _} <- command(["SADD", items_key(operation_id), item_id]),
+         do: :ok
+  end
+
+  defp owned_set(operation_id, owner, key, value) do
+    script = """
+    if redis.call("get", KEYS[1]) ~= ARGV[1] then return 0 end
+    redis.call("set", KEYS[2], ARGV[2])
+    return 1
+    """
+
+    case command([
+           "EVAL",
+           script,
+           "2",
+           runner_key(operation_id),
+           key,
+           owner,
+           Jason.encode!(value)
+         ]) do
+      {:ok, 1} -> :ok
+      {:ok, 0} -> {:error, :not_owner}
+      {:error, _reason} = error -> error
+    end
+  end
+
+  @doc "Targets without a final result. An operation with any of them isn't finished."
+  def pending_targets(operation) do
+    items = Map.get(operation, "items", %{})
+
+    Enum.filter(operation["targets"], fn target ->
+      case Map.get(items, target_id(target)) do
+        nil -> true
+        %{"status" => status} -> status in ["running", "deferred"]
+      end
+    end)
   end
 
   def terminal?(%{"status" => status}), do: status in @terminal_statuses
