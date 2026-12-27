@@ -38,6 +38,21 @@ defmodule MirrorNeuron.Grpc.JobProjectionTest do
     end
   end
 
+  test "jobs and runs say whether they are air-gapped" do
+    for {metadata, expected} <- [
+          {%{"mn_air_gapped" => true}, true},
+          {%{"mn_air_gapped" => "true"}, false},
+          {%{}, false}
+        ] do
+      record = %{"job_id" => "job-1", "manifest" => %{"metadata" => metadata}}
+      assert JobProjection.run(record)["air_gapped"] == expected
+      assert JobProjection.summary(record)["air_gapped"] == expected
+      assert JobProjection.detail(record)["air_gapped"] == expected
+    end
+
+    assert JobProjection.run(%{"job_id" => "run-1"})["air_gapped"] == false
+  end
+
   test "runs without explicit blueprint metadata use the same graph identity as their Job" do
     assert JobProjection.run(%{"job_id" => "run-1", "graph_id" => "workflow"})["blueprint_id"] ==
              "workflow"

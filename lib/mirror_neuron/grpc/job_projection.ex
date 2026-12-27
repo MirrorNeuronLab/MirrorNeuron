@@ -25,6 +25,7 @@ defmodule MirrorNeuron.Grpc.JobProjection do
   def summary(definition) when is_map(definition) do
     definition
     |> Map.take(@summary_fields)
+    |> put_air_gapped(definition)
     |> put_definition_type(definition)
     |> put_counts(definition)
     |> compact_bundle_ref()
@@ -33,6 +34,7 @@ defmodule MirrorNeuron.Grpc.JobProjection do
   def detail(definition, include_skill_lock \\ false) when is_map(definition) do
     definition
     |> Map.take(@detail_fields)
+    |> put_air_gapped(definition)
     |> put_definition_type(definition)
     |> put_counts(definition)
     |> put_recent_run_ids(definition)
@@ -71,6 +73,7 @@ defmodule MirrorNeuron.Grpc.JobProjection do
       "blueprint_id",
       get_in(record, ["manifest", "metadata", "blueprint_id"]) || record["graph_id"]
     )
+    |> put_air_gapped(record)
     |> put_run_data_ref(record)
     |> Map.put_new("attempt_id", "#{resolved_run_id}:#{Map.get(record, "attempt", 1)}")
     |> compact_reference("manifest_ref")
@@ -245,6 +248,15 @@ defmodule MirrorNeuron.Grpc.JobProjection do
           do: Map.take(record, ~w(type source name version repo ref integrations))
 
     if records == [], do: projected, else: Map.put(projected, "third_party_dependencies", records)
+  end
+
+  # The SDK sets this when it prepares the definition, and blocks the internet to match.
+  defp put_air_gapped(projected, record) do
+    Map.put(
+      projected,
+      "air_gapped",
+      get_in(record, ["manifest", "metadata", "mn_air_gapped"]) == true
+    )
   end
 
   defp put_mcp(projected, definition) do

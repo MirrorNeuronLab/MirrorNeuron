@@ -34,6 +34,11 @@ manifest metadata, or its graph identity when no explicit blueprint is declared,
 matching Job identity rules. This applies to retained runs without rewriting
 history and does not expose the manifest.
 
+Public Job and Run projections, in lists and in details, expose the boolean
+`air_gapped`. The SDK records it as `mn_air_gapped` in the manifest metadata when it
+prepares a definition, and blocks internet access to match. It is `false` for
+definitions without that value. A Run reports the value of its own retained manifest.
+
 ## Workflow preparation progress
 
 Active preparation is reported as `mn.preparation.v1` receipts in
