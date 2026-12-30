@@ -57,7 +57,7 @@ defmodule MirrorNeuron.Sandbox.WitAgentSkills do
             )
 
       case response do
-        {:ok, %{"value" => value}} when is_binary(value) -> {:ok, value}
+        # The interface returns JSON, so a file's text is a JSON string like any other value.
         {:ok, %{"value" => value}} -> Jason.encode(value)
         _ -> {:error, :agent_skill_unavailable}
       end

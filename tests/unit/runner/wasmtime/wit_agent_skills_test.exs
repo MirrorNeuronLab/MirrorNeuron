@@ -72,6 +72,31 @@ defmodule MirrorNeuron.Runner.WitAgentSkillsTest do
              WitAgentSkills.call(record, scope, "list", [], %{native | agent_skills: []})
   end
 
+  test "a skill file reaches the step as JSON, like every other result", %{key: key} do
+    scope = %{"job_id" => "job", "execution_id" => "execution", "runtime_run_id" => "run"}
+    native = %{agent_skills: ["agent-browser"], executor: node()}
+
+    # The last file is valid JSON itself, so an unencoded reply would change its meaning.
+    for text <- ["---\nname: agent-browser\n---\nOpen \"pages\".\n", "", ~s({"exit_code":0})] do
+      Application.put_env(:mirror_neuron, key, fn _, request, _ ->
+        assert Jason.decode!(request.resource_json)["operation"] == "read"
+        json = Jason.encode!(%{"value" => text})
+        {:ok, %Mirrorneuron.Cluster.V1.SetResourceResponse{resource_json: json}}
+      end)
+
+      assert {:ok, reply} =
+               WitAgentSkills.call(
+                 %{"attempt_id" => "execution:1"},
+                 scope,
+                 "read",
+                 ["agent-browser", "SKILL.md"],
+                 native
+               )
+
+      assert Jason.decode(reply) == {:ok, text}
+    end
+  end
+
   test "only a step with the load capability reaches the catalog, and the run records it", %{
     key: key
   } do
