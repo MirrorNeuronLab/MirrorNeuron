@@ -141,16 +141,23 @@ defmodule MirrorNeuron.Persistence.DeliveryStore.Settlement do
     end
   end
 
-  def defer_delivery(job_id, agent_id, consumer, delivery) do
+  @doc false
+  def defer_delivery(job_id, agent_id, consumer, delivery, delay_ms, lease_ms) do
+    # A redelivery can report that the dependency is ready between the worker's
+    # admission and this call. The hold and that report must settle together.
     script =
       @ownership_check <>
         """
-        if not owns_receipt(KEYS[1], KEYS[2], ARGV[2], ARGV[1]) then return 0 end
+        if not owns_receipt(KEYS[1], KEYS[2], ARGV[2], ARGV[1]) then return -1 end
         if redis.call('hget', KEYS[1], 'status') == 'processing' then
           local n = tonumber(redis.call('hget', KEYS[1], 'attempts') or '0')
           redis.call('hset', KEYS[1], 'attempts', math.max(n - 1, 0), 'status', 'deferred')
         end
-        return 1
+        local delay = tonumber(ARGV[3])
+        if redis.call('hdel', KEYS[1], 'release') == 1 then delay = 0 end
+        local idle = math.max(tonumber(ARGV[4]) - delay, 0)
+        redis.call('xclaim', KEYS[2], ARGV[2], ARGV[1], 0, ARGV[5], 'IDLE', idle, 'JUSTID')
+        return delay
         """
 
     case Transport.command([
@@ -160,11 +167,14 @@ defmodule MirrorNeuron.Persistence.DeliveryStore.Settlement do
            Keys.delivery_receipt_key(job_id, agent_id, delivery.message_id),
            Keys.delivery_stream_key(job_id, agent_id),
            consumer,
-           @delivery_consumer_group
+           @delivery_consumer_group,
+           to_string(delay_ms),
+           to_string(lease_ms),
+           delivery.stream_id
          ]) do
-      {:ok, 1} -> :ok
-      {:ok, 0} -> {:error, :delivery_owner_changed}
-      error -> error
+      {:ok, -1} -> {:error, :delivery_owner_changed}
+      {:ok, held_ms} when is_integer(held_ms) -> {:ok, held_ms}
+      {:error, reason} -> {:error, Transport.format_reason(reason)}
     end
   end
 end

@@ -18,6 +18,7 @@ defmodule MirrorNeuron.Runtime.Delivery do
   @default_lease_renew_ms 10_000
   @default_max_attempts 10
   @default_poll_ms 1_000
+  @defer_ms 250
   @max_message_bytes 1_048_576
   @retry_base_ms 500
   @retry_max_ms 30_000
@@ -66,6 +67,10 @@ defmodule MirrorNeuron.Runtime.Delivery do
           |> Keyword.put(
             :command_receipt_key,
             command_receipt_key(job_id, normalized, lane, version)
+          )
+          |> Keyword.put(
+            :release_idle_ms,
+            if(Keyword.get(options, :release_deferred, false), do: lease_ms())
           )
         )
       end
@@ -202,26 +207,19 @@ defmodule MirrorNeuron.Runtime.Delivery do
     end
   end
 
+  @doc """
+  Holds a delivery whose dependency or capacity is not ready. Returns the hold in
+  milliseconds: zero if a `release_deferred` redelivery arrived during this attempt.
+  """
   def defer(job_id, agent_id, consumer, delivery) do
-    bucket = Map.get(delivery, :storage_agent_id, agent_id)
-
-    with :ok <-
-           MirrorNeuron.Persistence.DeliveryStore.defer_delivery(
-             job_id,
-             bucket,
-             consumer,
-             delivery
-           ),
-         :ok <-
-           RedisStore.retry_delivery(
-             job_id,
-             bucket,
-             consumer,
-             delivery.stream_id,
-             250,
-             lease_ms()
-           ),
-         do: {:ok, 250}
+    MirrorNeuron.Persistence.DeliveryStore.defer_delivery(
+      job_id,
+      Map.get(delivery, :storage_agent_id, agent_id),
+      consumer,
+      delivery,
+      @defer_ms,
+      lease_ms()
+    )
   end
 
   def ack(job_id, agent_id, consumer, delivery) do

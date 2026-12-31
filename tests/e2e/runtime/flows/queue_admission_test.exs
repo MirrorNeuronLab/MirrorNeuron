@@ -86,6 +86,75 @@ defmodule MirrorNeuron.Runtime.FlowsTest.QueueAdmissionTest do
     end
   end
 
+  describe "releasing a deferred delivery" do
+    setup %{run: run} do
+      waiting = message(run, "waiting")
+      assert {:ok, %{status: :queued}} = Delivery.enqueue(run, "worker", waiting)
+      assert {:ok, [item]} = Delivery.read(run, "worker", "owner")
+      %{waiting: waiting, item: item}
+    end
+
+    defp release(run, message) do
+      assert {:ok, %{status: :duplicate}} =
+               Delivery.enqueue(run, "worker", message, release_deferred: true)
+    end
+
+    test "a redelivery ends the hold without spending an attempt", context do
+      %{run: run, waiting: waiting, item: item} = context
+      assert {:ok, 250} = Delivery.defer(run, "worker", "owner", item)
+      assert {:ok, []} = Delivery.read(run, "worker", "owner")
+
+      release(run, waiting)
+      assert {:ok, [again]} = Delivery.read(run, "worker", "owner")
+      assert again.stream_id == item.stream_id
+      assert again.attempt == 1
+      assert {:ok, 1} = DeliveryChannels.depth(run, "worker")
+    end
+
+    test "a redelivery that arrives before the deferral is not lost", context do
+      %{run: run, waiting: waiting, item: item} = context
+      release(run, waiting)
+      assert {:ok, []} = Delivery.read(run, "worker", "owner")
+
+      assert {:ok, 0} = Delivery.defer(run, "worker", "owner", item)
+      assert {:ok, [again]} = Delivery.read(run, "worker", "owner")
+
+      # One release ends one hold.
+      assert {:ok, 250} = Delivery.defer(run, "worker", "owner", again)
+      assert {:ok, []} = Delivery.read(run, "worker", "owner")
+    end
+
+    test "a new attempt does not inherit an earlier release", context do
+      %{run: run, waiting: waiting} = context
+      release(run, waiting)
+      assert {:ok, [again]} = Delivery.read(run, "worker", "owner", reclaim: true)
+      assert {:ok, 250} = Delivery.defer(run, "worker", "owner", again)
+    end
+
+    test "an ordinary duplicate keeps the hold", context do
+      %{run: run, waiting: waiting, item: item} = context
+      assert {:ok, 250} = Delivery.defer(run, "worker", "owner", item)
+      assert {:ok, %{status: :duplicate}} = Delivery.enqueue(run, "worker", waiting)
+      assert {:ok, []} = Delivery.read(run, "worker", "owner")
+    end
+
+    test "a redelivery does not shorten the backoff after an error", context do
+      %{run: run, waiting: waiting, item: item} = context
+      assert {:ok, delay} = Delivery.retry(run, "worker", "owner", item)
+      assert delay > 0
+      release(run, waiting)
+      assert {:ok, []} = Delivery.read(run, "worker", "owner")
+    end
+
+    test "only the current owner can defer", context do
+      %{run: run, waiting: waiting, item: item} = context
+      release(run, waiting)
+
+      assert {:error, :delivery_owner_changed} = Delivery.defer(run, "worker", "other", item)
+      assert {:ok, []} = Delivery.read(run, "worker", "owner")
+    end
+  end
+
   test "a stale consumer cannot renew, retry or acknowledge another owner's lease", %{run: run} do
     Delivery.enqueue(run, "worker", message(run, "leased"))
     {:ok, [old]} = Delivery.read(run, "worker", "old")

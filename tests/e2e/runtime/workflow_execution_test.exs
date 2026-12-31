@@ -5,6 +5,7 @@ defmodule MirrorNeuron.Runtime.WorkflowExecutionTest do
   alias MirrorNeuron.Runtime.Delivery
   alias MirrorNeuron.Runtime.DeliveryChannels
   alias MirrorNeuron.RuntimeTest.HandlerStepRunner
+  alias MirrorNeuron.RuntimeTest.ScatterStepRunner
   alias MirrorNeuron.RuntimeTest.WorkflowFirstRunner
   alias MirrorNeuron.RuntimeTest.WorkflowSecondRunner
   alias MirrorNeuron.RuntimeTest.ContextRouterAgent
@@ -302,6 +303,167 @@ defmodule MirrorNeuron.Runtime.WorkflowExecutionTest do
     RedisStore.delete_job(job_id)
   end
 
+  test "a dependent step starts when its parents complete, without waiting for a poll" do
+    disable_fallback_timers()
+
+    edges = [{"start", "left"}, {"start", "right"}, {"left", "join"}, {"right", "join"}]
+    edges = edges ++ [{"join", "finish"}]
+    steps = ["start", "left", "right", "join", "finish"]
+
+    manifest = %{
+      "manifest_version" => "1.0",
+      "graph_id" => "dependent_step_wake_up",
+      "entrypoints" => ["start"],
+      "initial_inputs" => %{"start" => [%{"value" => "go"}]},
+      "flow" => %{
+        "steps" =>
+          for id <- steps do
+            %{
+              "id" => id,
+              "run" => id,
+              "control" => %{
+                "required" => true,
+                "failure_policy" => "fail_workflow",
+                "timeout_seconds" => 30,
+                "retry" => %{"max_attempts" => 1, "backoff_seconds" => 0}
+              }
+            }
+          end,
+        "graph" => %{
+          "edges" =>
+            for {from, to} <- edges do
+              %{"id" => "#{from}_to_#{to}", "from" => from, "to" => to, "accepts" => ["done"]}
+            end
+        }
+      },
+      "nodes" =>
+        for id <- steps do
+          %{
+            "node_id" => id,
+            "agent_type" => "executor",
+            "config" => %{
+              "runner_module" => HandlerStepRunner,
+              "test_outputs" => %{"from" => id},
+              "output_message_type" => "#{id}_done"
+            }
+          }
+        end ++
+          [
+            %{
+              "node_id" => "report_sink",
+              "agent_type" => "aggregator",
+              "config" => %{
+                "complete_on_message" => true,
+                "terminal_sink" => true,
+                "complete_run" => true
+              }
+            }
+          ],
+      "edges" =>
+        for {from, to} <- edges ++ [{"finish", "report_sink"}] do
+          %{"from_node" => from, "to_node" => to, "message_type" => "#{from}_done"}
+        end,
+      "policies" => %{"recovery_mode" => "local_restart"}
+    }
+
+    assert {:ok, job_id, job} = run_manifest(manifest, await: true, timeout: 5_000)
+    assert job["status"] == "completed"
+
+    for id <- steps do
+      assert get_in(job, ["workflow_state", "steps", id, "status"]) == "completed"
+      assert get_in(job, ["workflow_state", "steps", id, "attempt_count"]) == 1
+    end
+
+    RedisStore.delete_job(job_id)
+  end
+
+  test "scattered steps start when their source completes, without waiting for a poll" do
+    disable_fallback_timers()
+    steps = ["source", "worker", "collect"]
+    mapped = ["worker[0]", "worker[1]", "worker[2]"]
+
+    handler = fn id ->
+      %{
+        "runner_module" => HandlerStepRunner,
+        "test_outputs" => %{"from" => id},
+        "output_message_type" => "#{id}_done"
+      }
+    end
+
+    configs = %{
+      "source" => %{
+        "runner_module" => ScatterStepRunner,
+        "test_target" => "worker",
+        "test_items" => [%{"id" => 1}, %{"id" => 2}, %{"id" => 3}],
+        "output_message_type" => nil
+      },
+      "worker" => handler.("worker"),
+      "collect" => handler.("collect")
+    }
+
+    manifest = %{
+      "manifest_version" => "1.0",
+      "graph_id" => "scattered_step_wake_up",
+      "entrypoints" => ["source"],
+      "initial_inputs" => %{"source" => [%{"value" => "go"}]},
+      "flow" => %{
+        "steps" =>
+          for id <- steps do
+            %{
+              "id" => id,
+              "run" => id,
+              "control" => %{
+                "required" => true,
+                "failure_policy" => "fail_workflow",
+                "timeout_seconds" => 30,
+                "retry" => %{"max_attempts" => 1, "backoff_seconds" => 0}
+              }
+            }
+          end,
+        "graph" => %{
+          "edges" =>
+            for {from, to} <- [{"source", "worker"}, {"worker", "collect"}] do
+              %{"id" => "#{from}_to_#{to}", "from" => from, "to" => to, "accepts" => ["done"]}
+            end
+        }
+      },
+      "nodes" =>
+        for id <- steps do
+          %{"node_id" => id, "agent_type" => "executor", "config" => configs[id]}
+        end ++
+          [
+            %{
+              "node_id" => "report_sink",
+              "agent_type" => "aggregator",
+              "config" => %{
+                "complete_on_message" => true,
+                "terminal_sink" => true,
+                "complete_run" => true
+              }
+            }
+          ],
+      "edges" =>
+        for {from, to} <- [
+              {"source", "worker"},
+              {"worker", "collect"},
+              {"collect", "report_sink"}
+            ] do
+          %{"from_node" => from, "to_node" => to, "message_type" => "#{from}_done"}
+        end,
+      "policies" => %{"recovery_mode" => "local_restart"}
+    }
+
+    assert {:ok, job_id, job} = run_manifest(manifest, await: true, timeout: 5_000)
+    assert job["status"] == "completed"
+
+    for id <- ["source", "collect" | mapped] do
+      assert get_in(job, ["workflow_state", "steps", id, "status"]) == "completed"
+      assert get_in(job, ["workflow_state", "steps", id, "attempt_count"]) == 1
+    end
+
+    RedisStore.delete_job(job_id)
+  end
+
   @tag :tmp_dir
   test "a definition step receives run inputs and outputs through handler steps", %{
     tmp_dir: tmp_dir
@@ -511,4 +673,17 @@ defmodule MirrorNeuron.Runtime.WorkflowExecutionTest do
   # release CI process currently shares live jobs across them, so keep the
   # nondeterministic local-recovery cases skipped until their fixtures are
   # isolated without weakening production behavior.
+
+  # Slower than the run timeout, so only a wake-up can start a waiting step.
+  defp disable_fallback_timers do
+    poll = Application.get_env(:mirror_neuron, :message_delivery_poll_ms)
+    Application.put_env(:mirror_neuron, :message_delivery_poll_ms, 60_000)
+    Application.put_env(:mirror_neuron, :job_health_check_interval_ms, 60_000)
+
+    on_exit(fn ->
+      if poll,
+        do: Application.put_env(:mirror_neuron, :message_delivery_poll_ms, poll),
+        else: Application.delete_env(:mirror_neuron, :message_delivery_poll_ms)
+    end)
+  end
 end

@@ -64,6 +64,26 @@ defmodule MirrorNeuron.RuntimeTest.HandlerStepRunner do
   end
 end
 
+defmodule MirrorNeuron.RuntimeTest.ScatterStepRunner do
+  @moduledoc "Expands the configured target step into one mapped step per item."
+  def run(_payload, config, _opts) do
+    scatter = %{"target" => config["test_target"], "items" => config["test_items"]}
+
+    {:ok,
+     %{
+       "sandbox_name" => "scatter-step",
+       "exit_code" => 0,
+       "stdout" =>
+         Jason.encode!(%{
+           "events" => [%{"type" => "workflow_step_scatter", "payload" => scatter}],
+           "complete_step" => true
+         }),
+       "stderr" => "",
+       "logs" => ""
+     }}
+  end
+end
+
 defmodule MirrorNeuron.RuntimeTest.ExplicitCheckpointAgent do
   use MirrorNeuron.AgentTemplate
 

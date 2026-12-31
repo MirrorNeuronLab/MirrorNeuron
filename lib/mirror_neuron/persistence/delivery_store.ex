@@ -21,7 +21,9 @@ defmodule MirrorNeuron.Persistence.DeliveryStore do
   defdelegate retry_delivery(job_id, agent_id, consumer, stream_id, delay_ms, lease_ms),
     to: Settlement
 
-  defdelegate defer_delivery(job_id, agent_id, consumer, delivery), to: Settlement
+  defdelegate defer_delivery(job_id, agent_id, consumer, delivery, delay_ms, lease_ms),
+    to: Settlement
+
   defdelegate fetch_delivery_receipt(job_id, agent_id, message_id), to: Receipts
   defdelegate read_outbox(job_id, agent_id, message_id), to: Journal
   defdelegate begin_invocation(job_id, agent_id, message_id, consumer), to: Journal

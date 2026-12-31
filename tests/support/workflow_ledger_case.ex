@@ -97,16 +97,18 @@ defmodule MirrorNeuron.WorkflowLedgerCase do
   end
 
   def complete_step(state, step_id) do
-    {state, _events, _actions} =
-      WorkflowLedger.on_agent_event(
-        state,
-        step_id,
-        :workflow_step_attempt_completed,
-        %{"step_id" => step_id, "status" => "completed"},
-        timestamp(1)
-      )
-
+    {state, _events, _actions} = complete_with_actions(state, step_id)
     state
+  end
+
+  def complete_with_actions(state, step_id) do
+    WorkflowLedger.on_agent_event(
+      state,
+      step_id,
+      :workflow_step_attempt_completed,
+      %{"step_id" => step_id, "status" => "completed"},
+      timestamp(1)
+    )
   end
 
   def on_failed(state, step_id, reason) do

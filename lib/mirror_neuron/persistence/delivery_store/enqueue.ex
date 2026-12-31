@@ -5,6 +5,8 @@ defmodule MirrorNeuron.Persistence.DeliveryStore.Enqueue do
   alias MirrorNeuron.Persistence.DeliveryStore.Keys
   alias MirrorNeuron.Persistence.DeliveryStore.Transport
 
+  @delivery_consumer_group "mirror_neuron_agents"
+
   @doc false
   def enqueue_delivery(job_id, agent_id, message, opts) do
     message_id = MirrorNeuron.Message.id(message)
@@ -47,6 +49,16 @@ defmodule MirrorNeuron.Persistence.DeliveryStore.Enqueue do
         return {"conflict", status, stream_id}
       end
       accept_command()
+      -- The sender knows that the awaited dependency is ready. End the hold of a
+      -- deferred delivery, or tell the running attempt not to start one.
+      if ARGV[11] ~= "" and status == "deferred" then
+        redis.call(
+          "xclaim", KEYS[2], ARGV[12], redis.call("hget", KEYS[1], "consumer"),
+          0, stream_id, "IDLE", ARGV[11], "JUSTID"
+        )
+      elseif ARGV[11] ~= "" and status == "processing" then
+        redis.call("hset", KEYS[1], "release", "1")
+      end
       return {"duplicate", status, stream_id}
     end
 
@@ -103,7 +115,9 @@ defmodule MirrorNeuron.Persistence.DeliveryStore.Enqueue do
       to_string(stream_ttl_seconds),
       to_string(max_pending_agent),
       to_string(max_pending_job),
-      MirrorNeuron.Runtime.timestamp()
+      MirrorNeuron.Runtime.timestamp(),
+      to_string(Keyword.get(opts, :release_idle_ms)),
+      @delivery_consumer_group
     ]
 
     case Transport.command(args) do

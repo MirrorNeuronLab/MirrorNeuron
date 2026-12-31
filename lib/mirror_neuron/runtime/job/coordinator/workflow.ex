@@ -240,7 +240,9 @@ defmodule MirrorNeuron.Runtime.JobCoordinator.Workflow do
                    ready_state.job_id,
                    agent_id,
                    Messages.put_attempt_epoch(message, ready_state),
-                   Pressure.node_backpressure_opts(ready_state, agent_id)
+                   ready_state
+                   |> Pressure.node_backpressure_opts(agent_id)
+                   |> Keyword.put(:release_deferred, true)
                  ) do
               :ok ->
                 {:cont, {:ok, ready_state}}

@@ -272,7 +272,11 @@ idempotency. Previously persisted and explicitly supplied run IDs are unchanged.
 
 Before a workflow handler executes, Core admits its source delivery through the
 owning ledger and returns the authoritative attempt context. Deliveries waiting
-for dependencies are retried without running the handler.
+for dependencies are retried without running the handler. When the last awaited
+parent completes, the ledger redelivers the blocked step in the same transition.
+That redelivery ends the deferral hold, so the step starts without waiting for a
+delivery poll or a health check. Both remain the fallback for a lost wake-up.
+Scattered items are likewise dispatched as soon as their source completes.
 Each deferred delivery retains its own retry deadline. Reclaiming or acknowledging
 one delivery cannot postpone other pending retries until the normal lease scan.
 Generated step sources and declared stream or collector entry agents admit every
@@ -1319,7 +1323,11 @@ each lane preserves FIFO, including a deferred head. Ordinary commands do not
 interrupt a handler. Pause/cancel keep their independent lifecycle paths.
 
 A handler may return `{:defer, reason, state}` for a dependency/capacity wait.
-Deferral preserves the execution retry budget. Completed v2 invocations journal
+Deferral preserves the execution retry budget and holds the delivery for 250 ms.
+A ledger redelivery of the same message ends that hold. If it arrives while the
+attempt is still being admitted, the receipt records it and the next deferral
+does not hold. It applies to that one deferral, and it does not shorten the
+backoff after an error. Completed v2 invocations journal
 state and output actions before attempting downstream delivery. Replay resumes
 those actions under the original message/attempt/epoch fences and restores the
 latest agent checkpoint, so older output retries cannot roll state backward.

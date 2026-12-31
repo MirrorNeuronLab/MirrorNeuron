@@ -25,13 +25,14 @@ defmodule MirrorNeuron.Runtime.WorkflowLedger.ScatterTest do
 
     assert get_in(state, ["steps", "worker", "status"]) == "skipped"
 
-    state = complete_step(state, "source")
-    {state, _, worker_actions} = reconcile(state, timestamp(2))
+    {state, _, worker_actions} = complete_with_actions(state, "source")
 
     assert Enum.map(worker_actions, fn {:redeliver, step_id, _, _} -> step_id end) == [
              "worker[0]",
              "worker[1]"
            ]
+
+    assert {^state, [], []} = reconcile(state, timestamp(2))
 
     state =
       Enum.reduce(worker_actions, state, fn {:redeliver, _step_id, _agent_id, message}, acc ->
@@ -39,10 +40,10 @@ defmodule MirrorNeuron.Runtime.WorkflowLedger.ScatterTest do
       end)
 
     {state, [_]} = receive_message(state, "collect")
-    state = state |> complete_step("worker[0]") |> complete_step("worker[1]")
+    state = complete_step(state, "worker[0]")
 
     {state, _, [{:redeliver, "collect", "collect", message}]} =
-      reconcile(state, timestamp(3))
+      complete_with_actions(state, "worker[1]")
 
     {state, [_]} = receive_workflow_message(state, message)
     assert get_in(state, ["steps", "collect", "status"]) == "running"
@@ -88,10 +89,8 @@ defmodule MirrorNeuron.Runtime.WorkflowLedger.ScatterTest do
         timestamp(1)
       )
 
-    state = complete_step(state, "source")
-
     {state, _, [{:redeliver, "worker[0]", "worker", message}]} =
-      reconcile(state, timestamp(2))
+      complete_with_actions(state, "source")
 
     {state, [_]} = receive_workflow_message(state, message)
 
@@ -99,5 +98,44 @@ defmodule MirrorNeuron.Runtime.WorkflowLedger.ScatterTest do
       WorkflowLedger.on_agent_failed(state, "worker", "worker lost", timestamp(3))
 
     assert get_in(state, ["steps", "worker[0]", "status"]) == "failed"
+  end
+
+  test "a paused run dispatches mapped items only after it resumes" do
+    state = dag_state(["source", "worker"], [edge("source", "worker")])
+    {state, [_]} = receive_message(state, "source")
+    state = scatter(state, "worker", [%{"id" => 1}])
+    {state, _} = WorkflowLedger.pause(state, timestamp(1))
+
+    {state, _, []} = complete_with_actions(state, "source")
+    assert get_in(state, ["steps", "worker[0]", "status"]) == "pending"
+
+    {state, []} = WorkflowLedger.resume(state, timestamp(2))
+    assert {_, _, [{:redeliver, "worker[0]", "worker", _}]} = reconcile(state, timestamp(2))
+  end
+
+  test "a restored checkpoint delivery is left to recovery's reconcile" do
+    state = dag_state(["source", "worker"], [edge("source", "worker")])
+    {state, [_]} = receive_message(state, "source")
+
+    state =
+      state
+      |> scatter("worker", [%{"id" => 1}])
+      |> put_in(["steps", "worker[0]", "checkpoint_retry_delivery"], true)
+
+    {state, _, []} = complete_with_actions(state, "source")
+    assert get_in(state, ["steps", "worker[0]", "status"]) == "pending"
+  end
+
+  defp scatter(state, target, items) do
+    {state, _, []} =
+      WorkflowLedger.on_agent_event(
+        state,
+        "source",
+        :workflow_step_scatter,
+        %{"target" => target, "items" => items},
+        timestamp(1)
+      )
+
+    state
   end
 end

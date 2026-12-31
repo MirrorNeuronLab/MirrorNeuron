@@ -178,6 +178,7 @@ defmodule MirrorNeuron.Persistence.DeliveryStore.Reading do
       return {"attempts_exhausted", tostring(attempts)}
     end
     redis.call("hset", KEYS[1], "status", "processing", "consumer", ARGV[3])
+    redis.call("hdel", KEYS[1], "release")
     return {"deliver", tostring(attempts)}
     """
 

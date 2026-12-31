@@ -22,7 +22,7 @@ defmodule MirrorNeuron.Runtime.WorkflowLedger.DependenciesTest do
     assert blocked.type == :workflow_step_blocked
     assert get_in(state, ["steps", "join_step", "status"]) == "blocked"
 
-    {state, [completed], []} =
+    {state, [completed], [{:redeliver, "join_step", "join_step", redelivered}]} =
       WorkflowLedger.on_agent_event(
         state,
         "step_a",
@@ -32,10 +32,6 @@ defmodule MirrorNeuron.Runtime.WorkflowLedger.DependenciesTest do
       )
 
     assert completed.type == :workflow_step_completed
-
-    {state, [], [{:redeliver, "join_step", "join_step", redelivered}]} =
-      reconcile(state, "2026-06-02T16:00:02.000Z")
-
     assert redelivered == join_message
     assert get_in(state, ["steps", "join_step", "status"]) == "queued"
   end
@@ -43,12 +39,43 @@ defmodule MirrorNeuron.Runtime.WorkflowLedger.DependenciesTest do
   test "runs a linear pipeline in dependency order" do
     state = dag_state(["a", "b", "c"], [edge("a", "b"), edge("b", "c")])
     {state, [_]} = receive_message(state, "b")
-    state = state |> receive_message("a") |> elem(0) |> complete_step("a")
-    {state, _, [{:redeliver, "b", "b", message}]} = reconcile(state, timestamp(2))
+    state = state |> receive_message("a") |> elem(0)
+    {state, _, [{:redeliver, "b", "b", message}]} = complete_with_actions(state, "a")
     state = state |> receive_workflow_message(message) |> elem(0) |> complete_step("b")
     {state, [_]} = receive_message(state, "c")
     state = complete_step(state, "c")
     assert WorkflowLedger.completed?(state)
+  end
+
+  test "completing the last parent redelivers a blocked step once" do
+    state = dag_state(["a", "b", "join"], [edge("a", "join"), edge("b", "join")])
+    {state, [_]} = receive_message(state, "join")
+
+    state =
+      Enum.reduce(["a", "b"], state, fn id, acc -> acc |> receive_message(id) |> elem(0) end)
+
+    {state, _, []} = complete_with_actions(state, "a")
+    assert get_in(state, ["steps", "join", "status"]) == "blocked"
+
+    {state, _, [{:redeliver, "join", "join", message}]} = complete_with_actions(state, "b")
+    assert get_in(state, ["steps", "join", "status"]) == "queued"
+    assert {^state, [], []} = reconcile(state, timestamp(2))
+
+    {state, [_]} = receive_workflow_message(state, message)
+    assert get_in(state, ["steps", "join", "status"]) == "running"
+  end
+
+  test "a paused run redelivers a blocked step only after it resumes" do
+    state = dag_state(["a", "b"], [edge("a", "b")])
+    {state, [_]} = receive_message(state, "b")
+    state = state |> receive_message("a") |> elem(0)
+    {state, _} = WorkflowLedger.pause(state, timestamp(1))
+
+    {state, _, []} = complete_with_actions(state, "a")
+    assert get_in(state, ["steps", "b", "status"]) == "blocked"
+
+    {state, []} = WorkflowLedger.resume(state, timestamp(2))
+    assert {_, _, [{:redeliver, "b", "b", _}]} = reconcile(state, timestamp(2))
   end
 
   test "fans one completed step out to parallel downstream steps" do
@@ -68,12 +95,12 @@ defmodule MirrorNeuron.Runtime.WorkflowLedger.DependenciesTest do
     {state, [_]} = receive_message(state, "join")
 
     state =
-      Enum.reduce(["a", "b", "c"], state, fn step_id, acc ->
+      Enum.reduce(["a", "b"], state, fn step_id, acc ->
         acc |> receive_message(step_id) |> elem(0) |> complete_step(step_id)
       end)
 
-    {state, _, [{:redeliver, "join", "join", message}]} =
-      reconcile(state, timestamp(2))
+    state = state |> receive_message("c") |> elem(0)
+    {state, _, [{:redeliver, "join", "join", message}]} = complete_with_actions(state, "c")
 
     {state, [_]} = receive_workflow_message(state, message)
     assert get_in(state, ["steps", "join", "status"]) == "running"
@@ -82,10 +109,8 @@ defmodule MirrorNeuron.Runtime.WorkflowLedger.DependenciesTest do
   test "starts a one-success join after the first successful parent" do
     state = dag_state(["a", "b", {"join", "one_success"}], [edge("a", "join"), edge("b", "join")])
     {state, [_]} = receive_message(state, "join")
-    state = state |> receive_message("a") |> elem(0) |> complete_step("a")
-
-    {state, _, [{:redeliver, "join", "join", message}]} =
-      reconcile(state, timestamp(2))
+    state = state |> receive_message("a") |> elem(0)
+    {state, _, [{:redeliver, "join", "join", message}]} = complete_with_actions(state, "a")
 
     {state, [_]} = receive_workflow_message(state, message)
     assert get_in(state, ["steps", "join", "status"]) == "running"
@@ -133,10 +158,9 @@ defmodule MirrorNeuron.Runtime.WorkflowLedger.DependenciesTest do
     {state, [_]} = receive_message(state, "cleanup")
     state = state |> receive_message("a") |> elem(0) |> complete_step("a")
     state = state |> receive_message("b") |> elem(0)
-    state = state |> on_failed("b", "failed work") |> elem(0)
 
     {state, _, [{:redeliver, "cleanup", "cleanup", message}]} =
-      reconcile(state, timestamp(2))
+      on_failed(state, "b", "failed work")
 
     {state, [_]} = receive_workflow_message(state, message)
     assert get_in(state, ["steps", "cleanup", "status"]) == "running"
@@ -152,7 +176,7 @@ defmodule MirrorNeuron.Runtime.WorkflowLedger.DependenciesTest do
     {state, [_]} = receive_message(state, "join")
     state = state |> receive_message("selected") |> elem(0) |> complete_step("selected")
 
-    {state, _, _} =
+    {state, _, [{:redeliver, "join", "join", message}]} =
       WorkflowLedger.on_agent_event(
         state,
         "skipped",
@@ -160,9 +184,6 @@ defmodule MirrorNeuron.Runtime.WorkflowLedger.DependenciesTest do
         %{"reason" => "branch not selected"},
         timestamp(1)
       )
-
-    {state, _, [{:redeliver, "join", "join", message}]} =
-      reconcile(state, timestamp(2))
 
     {state, [_]} = receive_workflow_message(state, message)
     assert get_in(state, ["steps", "join", "status"]) == "running"
@@ -202,10 +223,8 @@ defmodule MirrorNeuron.Runtime.WorkflowLedger.DependenciesTest do
 
     {state, [_]} = receive_message(state, "join")
     state = state |> receive_message("a") |> elem(0) |> complete_step("a")
-    state = state |> receive_message("b") |> elem(0) |> complete_step("b")
-
-    {state, _, [{:redeliver, "join", "join", message}]} =
-      reconcile(state, timestamp(2))
+    state = state |> receive_message("b") |> elem(0)
+    {state, _, [{:redeliver, "join", "join", message}]} = complete_with_actions(state, "b")
 
     {state, [_]} = receive_workflow_message(state, message)
     assert get_in(state, ["steps", "join", "status"]) == "running"

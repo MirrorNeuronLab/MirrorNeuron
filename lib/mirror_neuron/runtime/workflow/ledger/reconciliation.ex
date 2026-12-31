@@ -204,9 +204,19 @@ defmodule MirrorNeuron.Runtime.WorkflowLedger.Reconciliation do
     Map.get(step, "status") in ["pending", "ready", "blocked"] and
       (Dependencies.dependencies_impossible?(state, step) or
          (Dependencies.dependencies_satisfied?(state, step) and
-            (step["checkpoint_parent_trigger"] == true or
-               not Snapshots.last_message_present?(step)) and
-            synthetic_trigger_required?(state, step)))
+            (waiting_delivery?(state, step) or
+               ((step["checkpoint_parent_trigger"] == true or
+                   not Snapshots.last_message_present?(step)) and
+                  synthetic_trigger_required?(state, step)))))
+  end
+
+  # Nothing else wakes these steps when their last parent completes. A blocked
+  # step's delivery arrived early, because a worker emits before it reports
+  # completion. A scattered step's item exists only in the ledger. Steps restored
+  # from a checkpoint also hold a message, but recovery decides when to send it.
+  defp waiting_delivery?(state, step) do
+    state["status"] == "running" and Snapshots.last_message_present?(step) and
+      (step["status"] == "blocked" or step["checkpoint_retry_delivery"] != true)
   end
 
   defp redeliver_or_trigger(state, step, now) do
