@@ -7,8 +7,8 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "priv/artifacts"))
-from files import VERSION, write  # noqa: E402
-from retry_verify import inspect  # noqa: E402
+from files import VERSION, write
+from retry_verify import inspect
 
 
 @pytest.fixture
