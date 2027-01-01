@@ -1,11 +1,12 @@
 //! End-to-end execution, native-skill linking, and broker framing contracts for mn-wasmtime-runner.
 use serde_json::{Value, json};
+mod common;
 use std::{
     fs,
     io::{ErrorKind, Read, Write},
     os::unix::net::{UnixListener, UnixStream},
     path::PathBuf,
-    process::{self, Command},
+    process,
     sync::atomic::{AtomicUsize, Ordering},
     thread,
     time::Duration,
@@ -201,11 +202,7 @@ fn cli_argument_count_and_missing_paths_fail_closed_before_execution() {
             PathBuf::from("extra"),
         ],
     ] {
-        let out = Command::new(env!("CARGO_BIN_EXE_mn-wasmtime-runner"))
-            .env_clear()
-            .args(&argv)
-            .output()
-            .unwrap();
+        let out = common::runner().args(&argv).output().unwrap();
         assert_eq!(out.status.code(), Some(1));
         assert!(
             String::from_utf8_lossy(&out.stderr)
@@ -214,8 +211,7 @@ fn cli_argument_count_and_missing_paths_fail_closed_before_execution() {
     }
 
     // Missing job dir or missing broker socket fails cleanly.
-    let missing_job = Command::new(env!("CARGO_BIN_EXE_mn-wasmtime-runner"))
-        .env_clear()
+    let missing_job = common::runner()
         .args([
             &component,
             &box_dir.root.join("no-such-job"),
@@ -226,8 +222,7 @@ fn cli_argument_count_and_missing_paths_fail_closed_before_execution() {
     assert_eq!(missing_job.status.code(), Some(1));
     assert_eq!(listener.accept().unwrap_err().kind(), ErrorKind::WouldBlock);
 
-    let missing_sock = Command::new(env!("CARGO_BIN_EXE_mn-wasmtime-runner"))
-        .env_clear()
+    let missing_sock = common::runner()
         .args([&component, &box_dir.job, &box_dir.root.join("no-such.sock")])
         .output()
         .unwrap();
@@ -263,8 +258,7 @@ fn malformed_native_skill_imports_are_rejected_before_connecting_to_broker() {
         ),
     ] {
         let component = box_dir.write_component("bad.wasm", bytes);
-        let out = Command::new(env!("CARGO_BIN_EXE_mn-wasmtime-runner"))
-            .env_clear()
+        let out = common::runner()
             .args([&component, &box_dir.job, &box_dir.socket])
             .output()
             .unwrap();
@@ -280,20 +274,20 @@ fn malformed_native_skill_imports_are_rejected_before_connecting_to_broker() {
 
     // Wrong function signature fails during instantiation.
     let bad_sig = box_dir.write_component("bad_sig.wasm", BAD_NATIVE_SIGNATURE);
-    let _accept_guard = {
-        let sock = box_dir.socket.clone();
-        let _ = fs::remove_file(&sock);
-        let listener = UnixListener::bind(&sock).unwrap();
-        thread::spawn(move || {
-            let _ = listener.accept();
-        })
-    };
-    let out = Command::new(env!("CARGO_BIN_EXE_mn-wasmtime-runner"))
-        .env_clear()
+    let out = common::runner()
         .args([&bad_sig, &box_dir.job, &box_dir.socket])
         .output()
         .unwrap();
     assert_eq!(out.status.code(), Some(1));
+    let diagnostic = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        diagnostic.contains("mirror-neuron:native/example@1.0.0"),
+        "{diagnostic}"
+    );
+    assert!(
+        diagnostic.contains("export `read` has the wrong type"),
+        "{diagnostic}"
+    );
 }
 
 #[test]
@@ -302,84 +296,72 @@ fn preview2_command_exit_code_reflects_guest_result_status() {
         let box_dir = Sandbox::new();
         let component = box_dir.write_component("cmd.wasm", bytes);
         let listener = UnixListener::bind(&box_dir.socket).unwrap();
-        let server = thread::spawn(move || {
-            let (_stream, _) = listener.accept().unwrap();
-        });
-        let out = Command::new(env!("CARGO_BIN_EXE_mn-wasmtime-runner"))
-            .env_clear()
+        listener.set_nonblocking(true).unwrap();
+        let out = common::runner()
             .args([&component, &box_dir.job, &box_dir.socket])
             .output()
             .unwrap();
         assert_eq!(out.status.code(), Some(expected_code));
-        server.join().unwrap();
+        assert!(
+            out.stderr.is_empty(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        listener.accept().expect("guest must reach the broker");
     }
 }
 
 #[test]
 fn guest_routes_run_service_and_native_skill_calls_over_broker_socket() {
-    // First run: both broker replies succeed -> guest exits 0.
-    {
-        let box_dir = Sandbox::new();
-        let component = box_dir.write_component("broker.wasm", P2_BROKER_CALL);
-        let listener = UnixListener::bind(&box_dir.socket).unwrap();
-        let server = thread::spawn(move || {
-            let (mut stream, _) = listener.accept().unwrap();
-            stream
-                .set_read_timeout(Some(Duration::from_secs(5)))
-                .unwrap();
-            assert_eq!(
-                read_frame(&mut stream),
-                json!({"service": "agent-skills", "operation": "list", "args": []})
-            );
-            write_frame(&mut stream, &json!({"ok": "[]"}));
+    assert_broker_exchange(json!({"ok": "{\"done\":true}"}), 0);
+}
 
-            assert_eq!(
-                read_frame(&mut stream),
-                json!({
-                    "service": "skill",
-                    "operation": "doc-reader.extract",
-                    "args": ["{\"k\":1}"]
-                })
-            );
-            write_frame(&mut stream, &json!({"ok": "{\"done\":true}"}));
-        });
+#[test]
+fn denied_native_skill_reaches_the_guest_as_an_error() {
+    assert_broker_exchange(json!({"error": "skill_method_not_granted"}), 1);
+}
 
-        let out = Command::new(env!("CARGO_BIN_EXE_mn-wasmtime-runner"))
-            .env_clear()
-            .args([&component, &box_dir.job, &box_dir.socket])
-            .output()
+fn assert_broker_exchange(reply: Value, expected_code: i32) {
+    let box_dir = Sandbox::new();
+    let component = box_dir.write_component("broker.wasm", P2_BROKER_CALL);
+    let listener = UnixListener::bind(&box_dir.socket).unwrap();
+    let server = thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
             .unwrap();
         assert_eq!(
-            out.status.code(),
-            Some(0),
-            "stderr: {}",
-            String::from_utf8_lossy(&out.stderr)
+            read_frame(&mut stream),
+            json!({"service": "agent-skills", "operation": "list", "args": []})
         );
-        server.join().unwrap();
-    }
+        write_frame(&mut stream, &json!({"ok": "[]"}));
 
-    // Second run: native skill broker returns an error -> guest receives WIT Err and exits 1.
-    {
-        let box_dir = Sandbox::new();
-        let component = box_dir.write_component("broker.wasm", P2_BROKER_CALL);
-        let listener = UnixListener::bind(&box_dir.socket).unwrap();
-        let server = thread::spawn(move || {
-            let (mut stream, _) = listener.accept().unwrap();
-            stream
-                .set_read_timeout(Some(Duration::from_secs(5)))
-                .unwrap();
-            let _ = read_frame(&mut stream);
-            write_frame(&mut stream, &json!({"ok": "[]"}));
-            let _ = read_frame(&mut stream);
-            write_frame(&mut stream, &json!({"error": "skill_method_not_granted"}));
-        });
+        assert_eq!(
+            read_frame(&mut stream),
+            json!({
+                "service": "skill",
+                "operation": "doc-reader.extract",
+                "args": ["{\"k\":1}"]
+            })
+        );
+        write_frame(&mut stream, &reply);
+    });
 
-        let out = Command::new(env!("CARGO_BIN_EXE_mn-wasmtime-runner"))
-            .env_clear()
-            .args([&component, &box_dir.job, &box_dir.socket])
-            .output()
-            .unwrap();
-        assert_eq!(out.status.code(), Some(1));
-        server.join().unwrap();
-    }
+    let out = common::runner()
+        .args([&component, &box_dir.job, &box_dir.socket])
+        .output()
+        .unwrap();
+    assert_eq!(
+        out.status.code(),
+        Some(expected_code),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    // A loader or host failure also exits with status 1.
+    assert!(
+        out.stderr.is_empty(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    server.join().unwrap();
 }

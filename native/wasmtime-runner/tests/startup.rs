@@ -1,11 +1,6 @@
 //! Exercise the host binary before any guest has access to the run service.
-use std::{
-    fs,
-    io::ErrorKind,
-    os::unix::net::UnixListener,
-    path::PathBuf,
-    process::{self, Command},
-};
+mod common;
+use std::{fs, io::ErrorKind, os::unix::net::UnixListener, path::PathBuf, process};
 
 struct Fixture(PathBuf);
 
@@ -35,8 +30,7 @@ fn invalid_components_never_open_the_broker_or_modify_job_files() {
     ] {
         let component = fixture.0.join("worker.wasm");
         fs::write(&component, bytes).unwrap();
-        let output = Command::new(env!("CARGO_BIN_EXE_mn-wasmtime-runner"))
-            .env_clear()
+        let output = common::runner()
             .args([&component, &job, &socket])
             .output()
             .unwrap();
