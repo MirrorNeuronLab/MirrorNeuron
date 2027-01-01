@@ -3,6 +3,26 @@ defmodule MirrorNeuron.Cluster.FederatedJobRoutingTest do
 
   alias MirrorNeuron.Cluster.FederatedJobRouting
 
+  test "a known projected owner avoids discovery for both jobs and runs" do
+    for resolve <- [&FederatedJobRouting.job_owner/2, &FederatedJobRouting.run_owner/2] do
+      assert resolve.("item",
+               local_lookup: fn "item" -> {:error, :not_found} end,
+               projection_owner: fn "item" -> "owner@test" end,
+               discover_owner: fn _ -> flunk("unnecessary federation request") end
+             ) == "owner@test"
+    end
+  end
+
+  test "local relocation wins over stale projected ownership" do
+    assert FederatedJobRouting.job_owner("moved",
+             local_lookup: fn "moved" ->
+               {:ok, %{"status" => "relocated", "owner_node" => "new@test"}}
+             end,
+             projection_owner: fn _ -> "old@test" end,
+             discover_owner: fn _ -> flunk("authoritative relocation is already known") end
+           ) == "new@test"
+  end
+
   test "a relocated source redirects the job but keeps historical runs local" do
     assert FederatedJobRouting.job_owner("job-moved",
              local_lookup: fn _ ->

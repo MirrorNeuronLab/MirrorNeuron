@@ -6,6 +6,51 @@ defmodule MirrorNeuron.Runtime.CancellationTest do
   alias MirrorNeuron.RuntimeTest.DelayedCompleteRunner
   alias MirrorNeuron.RuntimeTest.LongSleepRunner
 
+  test "cancelling one service leaves the other service and its agent registered" do
+    manifest = %{
+      "manifest_version" => "1.0",
+      "graph_id" => "cancel_isolation",
+      "type" => "service",
+      "entrypoints" => ["worker"],
+      "nodes" => [
+        %{"node_id" => "worker", "agent_type" => "router", "role" => "root_coordinator"}
+      ],
+      "edges" => [],
+      "policies" => %{
+        "recovery_mode" => "local_restart",
+        "resource_allocation" => %{"mode" => "shared", "cpu_cores" => 1, "memory_mb" => 1024}
+      }
+    }
+
+    [victim, survivor] =
+      for name <- ["first", "second"] do
+        assert {:ok, id} = run_manifest(%{manifest | "graph_id" => name}, await: false)
+        cleanup_job_on_exit(id)
+        wait_until(fn -> running_status?(id) end, 5_000)
+        id
+      end
+
+    assert [{pid, _}] =
+             Horde.Registry.lookup(MirrorNeuron.DistributedRegistry, {:agent, survivor, "worker"})
+
+    assert {:ok, status} = MirrorNeuron.cancel(victim)
+    assert status in ["cancelled", "cancellation_pending"]
+
+    if status == "cancellation_pending" do
+      assert :ok = Runtime.CancellationReconciler.reconcile_now(victim)
+    end
+
+    assert {:ok, %{"status" => "cancelled"}} = MirrorNeuron.wait_for_job(victim, 5_000)
+    wait_until(fn -> agent_unregistered?(victim, "worker") end, 5_000)
+    assert running_status?(survivor)
+
+    assert [{^pid, _}] =
+             Horde.Registry.lookup(MirrorNeuron.DistributedRegistry, {:agent, survivor, "worker"})
+
+    assert Process.alive?(pid)
+    assert event_count(survivor, "job_cancelled") == 0
+  end
+
   test "can pause and cancel a single-run executor job before it completes" do
     manifest = %{
       "manifest_version" => "1.0",

@@ -14,6 +14,37 @@ defmodule MirrorNeuron.Grpc.RuntimeRPCTest do
   alias Mirrorneuron.Operations.V1, as: Operation
   alias Mirrorneuron.Operations.V1.OperationsService.Stub, as: Operations
 
+  test "a create key cannot authorize changed job data or bypass authentication", %{
+    channel: channel,
+    rpc: rpc,
+    id: id
+  } do
+    request = job_creation(id)
+
+    assert %{"job_id" => ^id} =
+             original = Jobs.create_job(channel, request, rpc) |> job_response()
+
+    assert {:error, denied} = Jobs.create_job(channel, request, timeout: 5_000)
+    assert denied.status == GRPC.Status.unauthenticated()
+
+    for changed <- [
+          %{request | job_id: id <> "-other"},
+          %{request | resolved_configuration_json: ~s({"workers":2})},
+          %{request | payloads: %{"worker.txt" => "changed"}}
+        ] do
+      assert {:error, conflict} = Jobs.create_job(channel, changed, rpc)
+      assert conflict.status == GRPC.Status.already_exists()
+    end
+
+    assert Jobs.create_job(channel, request, rpc) |> job_response() == original
+
+    assert %{"items" => [%{"job_id" => ^id, "revision" => revision}]} =
+             Jobs.list_jobs(channel, %Job.ListJobsRequest{version: 1, local_only: true}, rpc)
+             |> job_response()
+
+    assert revision == original["revision"]
+  end
+
   test "job revisions fence writes across definition and schedule lifecycle", %{
     channel: channel,
     rpc: rpc,

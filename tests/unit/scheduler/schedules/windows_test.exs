@@ -24,6 +24,36 @@ defmodule MirrorNeuron.Scheduler.Schedules.WindowsTest do
     )
   end
 
+  test "a subsecond window is still open at the start of its final second" do
+    pending = schedule("pending", "2026-11-12T12:00:00.500Z")
+    assert [] = Windows.due_closures([pending], @now)
+    assert [{^pending, _, true}] = Windows.due_closures([pending], ~U[2026-11-12 12:00:00.500Z])
+  end
+
+  test "the same instant closes the window regardless of timestamp precision" do
+    due = schedule("due", "2026-11-12T12:00:00Z")
+    assert [{^due, _, true}] = Windows.due_closures([due], ~U[2026-11-12 12:00:00.000000Z])
+  end
+
+  test "coincident expirations elect one pause even with reversed dispatch order" do
+    a = schedule("a", "2026-11-12T12:00:00Z")
+    b = schedule("b", "2026-11-12T12:00:00Z")
+
+    for schedules <- [[a, b], [b, a]] do
+      closures = Windows.due_closures(schedules, @now)
+      assert Enum.sort(for {_, d, _} <- closures, do: d["dispatch_id"]) == ["a", "b"]
+      assert Enum.count(closures, &elem(&1, 2)) == 1
+    end
+  end
+
+  test "window duration retains milliseconds across midnight" do
+    end_at =
+      Windows.window_end_at(%{"window" => %{"duration_ms" => 1250}}, "2026-11-12T23:59:59Z")
+
+    assert {:ok, finish, 0} = DateTime.from_iso8601(end_at)
+    assert DateTime.diff(finish, ~U[2026-11-12 23:59:59Z], :millisecond) == 1250
+  end
+
   test "a service stays active until its last overlapping window closes" do
     first = schedule("first", "2026-11-12T11:59:00Z")
     last = schedule("last", "2026-11-12T12:01:00Z")

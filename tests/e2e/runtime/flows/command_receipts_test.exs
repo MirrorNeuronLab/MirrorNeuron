@@ -7,6 +7,58 @@ defmodule MirrorNeuron.Runtime.FlowsTest.CommandReceiptsTest do
   alias MirrorNeuron.Runtime.Signals
   alias MirrorNeuron.Runtime.CommandReceipts
 
+  test "racing completions agree on one durable receipt and one response", %{run: run} do
+    assert {:ok, _} =
+             CommandReceipts.prepare(run, "race", "input", %{}, %{"completion_agent" => "worker"})
+
+    assert {:ok, _} = CommandReceipts.update(run, "race", "accepted")
+
+    results =
+      1..8
+      |> Task.async_stream(
+        fn n ->
+          CommandReceipts.update(run, "race", "completed", "worker", %{"winner" => n})
+        end,
+        max_concurrency: 8
+      )
+      |> Enum.to_list()
+
+    assert {:ok, %{"revision" => 2, "status" => "completed", "result" => %{"winner" => winner}}} =
+             CommandReceipts.get(run, "race")
+
+    assert winner in 1..8
+
+    for response <- results do
+      assert {:ok, {:ok, %{"payload" => %{"result" => %{"winner" => ^winner}}}}} = response
+    end
+
+    assert {:ok, [event]} = SignalStore.read(run, "responses", 0)
+    assert event["sequence"] == 2
+    assert event["payload"]["result"] == %{"winner" => winner}
+    assert {:ok, []} = SignalStore.read(run, "responses", 2)
+  end
+
+  test "oversize rejection leaves the command and response cursor available for retry", %{
+    run: run
+  } do
+    assert {:ok, _} =
+             CommandReceipts.prepare(run, "limit", "input", %{}, %{"completion_agent" => "worker"})
+
+    assert {:ok, _} = CommandReceipts.update(run, "limit", "accepted")
+    # Bound the encoded UTF-8 bytes, including the JSON string delimiters.
+    exact = String.duplicate("é", 8191)
+    assert byte_size(Jason.encode!(exact)) == 16_384
+
+    assert {:error, :command_response_too_large} =
+             CommandReceipts.update(run, "limit", "completed", "worker", exact <> "x")
+
+    assert {:ok, %{"revision" => 1, "status" => "accepted"}} = CommandReceipts.get(run, "limit")
+    assert {:ok, []} = SignalStore.read(run, "responses", 1)
+    assert {:ok, _} = CommandReceipts.update(run, "limit", "completed", "worker", exact)
+    assert {:ok, %{"revision" => 2, "result" => ^exact}} = CommandReceipts.get(run, "limit")
+    assert {:ok, [%{"sequence" => 2}]} = SignalStore.read(run, "responses", 1)
+  end
+
   test "only the declared completion owner can finish a correlated receipt", %{run: run} do
     assert {:ok, _} =
              CommandReceipts.prepare(run, "cmd", "input", %{}, %{"completion_agent" => "worker"})

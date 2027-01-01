@@ -10,6 +10,60 @@ defmodule MirrorNeuron.Runtime.IdempotencyTest do
     on_exit(fn -> :ets.delete_all_objects(@table) end)
   end
 
+  test "overlapping retries execute the effect once and replay the same receipt" do
+    parent = self()
+
+    first =
+      Task.async(fn ->
+        Idempotency.run("create-job", "same", %{n: 1}, fn ->
+          send(parent, :started)
+
+          receive do
+            :finish -> {:ok, "original"}
+          after
+            5_000 -> flunk("operation was never released")
+          end
+        end)
+      end)
+
+    assert_receive :started, 1_000
+
+    retry =
+      Task.async(fn ->
+        Idempotency.run("create-job", "same", %{n: 1}, fn ->
+          send(parent, :duplicate_effect)
+          {:ok, "duplicate"}
+        end)
+      end)
+
+    # Allow a serialized retry to block on the original without deadlocking it.
+    early = Task.yield(retry, 250)
+    send(first.pid, :finish)
+    assert Task.await(first) == {:ok, "original"}
+    result = early || Task.yield(retry, 1_000)
+    refute_received :duplicate_effect
+    assert result == {:ok, {:ok, "original"}}
+  end
+
+  test "a conflict cannot poison a receipt or reserve the key in another scope" do
+    assert :a = Idempotency.run("job-a", "key", %{n: 1}, fn -> :a end)
+
+    assert {:error, :idempotency_key_reused} =
+             Idempotency.run("job-a", "key", %{n: 2}, fn -> flunk("conflicting effect") end)
+
+    assert :b = Idempotency.run("job-b", "key", %{n: 2}, fn -> :b end)
+    assert :a = Idempotency.run("job-a", "key", %{n: 1}, fn -> flunk("lost receipt") end)
+  end
+
+  test "an exception before completion allows a later successful retry" do
+    assert_raise RuntimeError, fn ->
+      Idempotency.run("submit", "retry", %{}, fn -> raise "interrupted" end)
+    end
+
+    assert :ok = Idempotency.run("submit", "retry", %{}, fn -> :ok end)
+    assert :ok = Idempotency.run("submit", "retry", %{}, fn -> flunk("repeated") end)
+  end
+
   test "keyed results survive the request process that created them" do
     parent = self()
 
