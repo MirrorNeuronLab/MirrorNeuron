@@ -81,6 +81,7 @@ impl Host {
 }
 
 #[cfg(test)]
+#[allow(clippy::items_after_test_module)]
 mod tests {
     use super::*;
     use std::thread;
@@ -170,6 +171,132 @@ mod tests {
 
         assert_eq!(
             host(client).request("artifacts", "read", json!(["proof.json", null])),
+            (Err("Run service connection failed".into()),)
+        );
+        broker.join().unwrap();
+    }
+
+    #[test]
+    fn enforces_invocation_call_limit_without_contacting_broker() {
+        let (client, mut server) = UnixStream::pair().unwrap();
+        server
+            .set_read_timeout(Some(Duration::from_millis(200)))
+            .unwrap();
+        let broker = thread::spawn(move || {
+            read_request(&mut server);
+            let response = br#"{"ok":"boundary"}"#;
+            server
+                .write_all(&(response.len() as u32).to_be_bytes())
+                .unwrap();
+            server.write_all(response).unwrap();
+            let mut extra = [0u8; 1];
+            assert_eq!(server.read(&mut extra).unwrap(), 0);
+        });
+
+        let mut host = host(client);
+        host.calls = 8191;
+        assert_eq!(
+            host.request("agent-skills", "list", json!([])),
+            (Ok("boundary".into()),)
+        );
+        assert_eq!(
+            host.request("agent-skills", "list", json!([])),
+            (Err("Invocation service call limit exceeded".into()),)
+        );
+        drop(host);
+        broker.join().unwrap();
+    }
+
+    #[test]
+    fn rejects_oversized_outgoing_request_before_writing_to_broker() {
+        let (client, mut server) = UnixStream::pair().unwrap();
+        server
+            .set_read_timeout(Some(Duration::from_millis(200)))
+            .unwrap();
+        let mut host = host(client);
+        let huge = "x".repeat(FRAME_LIMIT + 1);
+        assert_eq!(
+            host.request("artifacts", "commit", json!(["out.txt", "text", huge])),
+            (Err("Service request exceeds its byte limit".into()),)
+        );
+        drop(host);
+        let mut buf = [0u8; 1];
+        assert_eq!(server.read(&mut buf).unwrap(), 0);
+    }
+
+    #[test]
+    fn restores_bounded_read_deadline_after_unbounded_suspended_service_calls() {
+        let (client, mut server) = UnixStream::pair().unwrap();
+        let broker = thread::spawn(move || {
+            for _ in 0..8 {
+                read_request(&mut server);
+                let response = br#"{"ok":"ack"}"#;
+                server
+                    .write_all(&(response.len() as u32).to_be_bytes())
+                    .unwrap();
+                server.write_all(response).unwrap();
+            }
+        });
+
+        let mut host = host(client);
+        for unbounded in [
+            "model",
+            "skill",
+            "approvals",
+            "agent-skills",
+            "agent-skill-control",
+            "packages",
+        ] {
+            assert_eq!(
+                host.request(unbounded, "op", json!([])),
+                (Ok("ack".into()),)
+            );
+            assert_eq!(host.broker.read_timeout().unwrap(), None, "{unbounded}");
+        }
+        for bounded in ["artifacts", "mailbox"] {
+            assert_eq!(host.request(bounded, "op", json!([])), (Ok("ack".into()),));
+            assert_eq!(
+                host.broker.read_timeout().unwrap(),
+                Some(Duration::from_secs(100)),
+                "{bounded}"
+            );
+        }
+        broker.join().unwrap();
+    }
+
+    #[test]
+    fn classifies_explicit_broker_errors_missing_fields_and_corrupt_json() {
+        let (client, mut server) = UnixStream::pair().unwrap();
+        let broker = thread::spawn(move || {
+            for payload in [
+                &br#"{"error":"grant denied"}"#[..],
+                &br#"{"ok":123}"#[..],
+                &br#"{}"#[..],
+                &br#"not-json"#[..],
+            ] {
+                read_request(&mut server);
+                server
+                    .write_all(&(payload.len() as u32).to_be_bytes())
+                    .unwrap();
+                server.write_all(payload).unwrap();
+            }
+        });
+
+        let mut host = host(client);
+        assert_eq!(
+            host.request("skill", "doc.read", json!([""])),
+            (Err("grant denied".into()),)
+        );
+        assert_eq!(
+            host.request("skill", "doc.read", json!([""])),
+            (Err("Invalid service response".into()),)
+        );
+        assert_eq!(
+            host.request("skill", "doc.read", json!([""])),
+            (Err("Invalid service response".into()),)
+        );
+        assert_eq!(
+            host.request("skill", "doc.read", json!([""])),
             (Err("Run service connection failed".into()),)
         );
         broker.join().unwrap();
