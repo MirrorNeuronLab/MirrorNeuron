@@ -123,6 +123,30 @@ defmodule MirrorNeuron.ArtifactsTest do
     assert File.read!(Path.join(target, "domain/report.py")) == "second"
   end
 
+  test "runner uploads select just the requested subtree and reject lookalike roots", %{
+    root: root
+  } do
+    alias MirrorNeuron.Runner.Uploads
+    assert {:ok, %{sha256: sha}} = BlobStore.put_bytes("included")
+    ref = %{"type" => "blob_ref", "sha256" => sha, "payload_path" => "docs/a.txt"}
+    other = %{ref | "payload_path" => "docs-copy/b.txt"}
+    config = %{"__artifact_refs" => [ref, other, ref]}
+    payloads = Path.join(root, "payloads")
+    target = Path.join(root, "target")
+    docs = Path.join(payloads, "docs")
+    opts = [payloads_path: payloads]
+    assert :not_found = Uploads.materialize_artifacts(docs, target, config, [])
+    assert :not_found = Uploads.materialize_artifacts(docs, target, nil, opts)
+
+    assert :not_found =
+             Uploads.materialize_artifacts(payloads <> "-other/docs", target, config, opts)
+
+    refute File.exists?(target)
+    assert :ok = Uploads.materialize_artifacts(docs, target, config, opts)
+    assert File.ls!(target) == ["a.txt"]
+    assert File.read!(Path.join(target, "a.txt")) == "included"
+  end
+
   test "resolver fails fast when a shared blob is missing" do
     sha256 = String.duplicate("a", 64)
 
