@@ -414,7 +414,7 @@ defmodule MirrorNeuron.Persistence.CancellationStore do
     end
 
     if not is_target then
-      return {"not_target", cjson.encode(cancellation)}
+      return {"not_target", encoded}
     end
 
     for _, node in ipairs(acknowledged) do

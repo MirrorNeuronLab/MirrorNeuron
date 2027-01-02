@@ -183,12 +183,12 @@ defmodule MirrorNeuron.Cluster.Hardware.GpuParsers do
 
       _ ->
         {before_colon, after_colon} =
-          case String.split(line, ":", parts: 2) do
+          case line |> String.replace_prefix(slot, "") |> String.split(":", parts: 2) do
             [before, after_value] -> {before, after_value}
             [before] -> {before, ""}
           end
 
-        class = before_colon |> String.replace(slot, "") |> String.trim()
+        class = String.trim(before_colon)
         {vendor, device} = split_lspci_vendor_device(after_colon)
         {slot, class, vendor, device}
     end
@@ -198,8 +198,8 @@ defmodule MirrorNeuron.Cluster.Hardware.GpuParsers do
     value = String.trim(value)
 
     cond do
-      String.match?(value, ~r/advanced micro devices|amd|ati/i) ->
-        split_known_vendor(value, ~r/(advanced micro devices[^\[]*|amd|ati)/i)
+      String.match?(value, ~r/advanced micro devices|\b(?:amd|ati)\b/i) ->
+        split_known_vendor(value, ~r/(advanced micro devices[^\[]*|\b(?:amd|ati)\b)/i)
 
       String.match?(value, ~r/intel/i) ->
         split_known_vendor(value, ~r/(intel[^\[]*)/i)
@@ -228,7 +228,7 @@ defmodule MirrorNeuron.Cluster.Hardware.GpuParsers do
     cond do
       String.contains?(text, "nvidia") -> "nvidia"
       String.contains?(text, "advanced micro devices") -> "amd"
-      String.contains?(text, "amd") -> "amd"
+      Regex.match?(~r/\bamd\b/, text) -> "amd"
       Regex.match?(~r/\bati\b|\[amd\/ati\]/, text) -> "amd"
       String.contains?(text, "radeon") -> "amd"
       String.contains?(text, "intel") -> "intel"

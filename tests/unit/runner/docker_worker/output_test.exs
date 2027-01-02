@@ -19,6 +19,14 @@ defmodule MirrorNeuron.Runner.DockerWorker.OutputTest do
     assert Output.compact_output_tail(data, 17) == "[truncated]\n23\n24"
   end
 
+  test "malformed bytes and a budget shorter than the marker still yield bounded JSON" do
+    for limit <- 0..20 do
+      tail = Output.compact_output_tail(<<255, 0, 65, 128, 66>>, limit)
+      assert byte_size(tail) <= limit
+      assert {:ok, _} = Jason.encode(tail)
+    end
+  end
+
   test "a truncated diagnostic remains valid for JSON when a character crosses the byte limit" do
     tail = Output.compact_output_tail(String.duplicate("界", 12) <> "!", 15)
     assert byte_size(tail) <= 15

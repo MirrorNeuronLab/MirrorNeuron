@@ -4,6 +4,7 @@ defmodule MirrorNeuron.Runner.DockerWorker.Output do
   def compact_output_tail(output, limit \\ 1200) do
     output
     |> to_string()
+    |> String.replace_invalid()
     |> String.split("\n", trim: true)
     |> Enum.take(-20)
     |> Enum.join("\n")
@@ -15,9 +16,10 @@ defmodule MirrorNeuron.Runner.DockerWorker.Output do
 
   defp truncate_tail(text, limit) do
     marker = "[truncated]\n"
+    marker = binary_part(marker, 0, min(max(limit, 0), byte_size(marker)))
     keep = max(limit - byte_size(marker), 0)
-    start = max(byte_size(text) - keep, 0)
-    marker <> binary_part(text, start, min(keep, byte_size(text) - start))
+    tail = binary_part(text, byte_size(text) - keep, keep)
+    marker <> String.replace_invalid(tail, "")
   end
 
   def append_output(chunks, bytes, data, max_output_bytes) do

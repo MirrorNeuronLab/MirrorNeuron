@@ -238,6 +238,8 @@ defmodule MirrorNeuron.Grpc.Handlers.Support do
   defp runtime_error_status("body must be a JSON object"), do: GRPC.Status.invalid_argument()
   defp runtime_error_status("body must be valid JSON" <> _), do: GRPC.Status.invalid_argument()
   defp runtime_error_status(:idempotency_key_reused), do: GRPC.Status.already_exists()
+  defp runtime_error_status(:idempotency_outcome_unknown), do: GRPC.Status.failed_precondition()
+  defp runtime_error_status(:idempotency_in_progress), do: GRPC.Status.aborted()
   defp runtime_error_status(:request_conflict), do: GRPC.Status.already_exists()
 
   defp runtime_error_status({:job_bundle_identity_mismatch, _current, _replacement}),

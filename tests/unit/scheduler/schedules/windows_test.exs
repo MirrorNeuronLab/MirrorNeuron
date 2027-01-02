@@ -35,6 +35,14 @@ defmodule MirrorNeuron.Scheduler.Schedules.WindowsTest do
     assert [{^due, _, true}] = Windows.due_closures([due], ~U[2026-11-12 12:00:00.000000Z])
   end
 
+  test "pause goes to the latest instant across offsets and fractional precision" do
+    earlier = schedule("earlier", "2026-11-12T13:00:00+01:00")
+    later = schedule("later", "2026-11-12T12:00:00.125Z")
+
+    assert [{^earlier, _, false}, {^later, _, true}] =
+             Windows.due_closures([earlier, later], DateTime.add(@now, 1))
+  end
+
   test "coincident expirations elect one pause even with reversed dispatch order" do
     a = schedule("a", "2026-11-12T12:00:00Z")
     b = schedule("b", "2026-11-12T12:00:00Z")

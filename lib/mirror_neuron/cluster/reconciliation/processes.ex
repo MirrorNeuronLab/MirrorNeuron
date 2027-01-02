@@ -6,8 +6,12 @@ defmodule MirrorNeuron.Cluster.Reconciler.Processes do
   alias MirrorNeuron.Cluster.Reconciler.Options
 
   def start_job_runner(job_id, bundle, job, scheduler_plan, opts) do
-    wait_for_existing_runner_stopped(job_id, opts)
+    with :ok <- wait_for_existing_runner_stopped(job_id, opts) do
+      launch_runner(job_id, bundle, job, scheduler_plan, opts)
+    end
+  end
 
+  defp launch_runner(job_id, bundle, job, scheduler_plan, opts) do
     runner =
       Keyword.get(opts, :start_job_runner, fn start_job_id, start_bundle, start_opts ->
         spec = {JobRunner, {start_job_id, start_bundle.manifest, start_opts}}
@@ -104,16 +108,16 @@ defmodule MirrorNeuron.Cluster.Reconciler.Processes do
 
       _entries ->
         if System.monotonic_time(:millisecond) >= deadline do
-          :timeout
+          {:error, :existing_runner_stop_timeout}
         else
           Process.sleep(100)
           do_wait_for_existing_runner_stopped(job_id, deadline)
         end
     end
   rescue
-    _ -> :ok
+    _ -> {:error, :runner_registry_unavailable}
   catch
-    _kind, _reason -> :ok
+    :exit, _reason -> {:error, :runner_registry_unavailable}
   end
 
   def release_job_lease(job_id, job, opts) do

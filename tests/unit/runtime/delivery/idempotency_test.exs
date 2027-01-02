@@ -27,6 +27,10 @@ defmodule MirrorNeuron.Runtime.IdempotencyTest do
       end)
 
     assert_receive :started, 1_000
+    assert :independent = Idempotency.run("create-job", "other", %{}, fn -> :independent end)
+
+    assert {:error, :idempotency_key_reused} =
+             Idempotency.run("create-job", "same", %{n: 2}, fn -> flunk("wrong payload") end)
 
     retry =
       Task.async(fn ->
@@ -61,8 +65,51 @@ defmodule MirrorNeuron.Runtime.IdempotencyTest do
 
     assert_receive {:charged, 1}, 1_000
     assert_receive {:DOWN, ^ref, :process, ^pid, :after_debit}, 1_000
-    Idempotency.run("billing", "debit", %{amount: 1}, debit)
+
+    assert {:error, :idempotency_outcome_unknown} =
+             Idempotency.run("billing", "debit", %{amount: 1}, debit)
+
     assert :atomics.get(charges, 1) == 1
+  end
+
+  test "a killed owner leaves an unknown outcome for waiting and future callers" do
+    parent = self()
+
+    owner =
+      spawn(fn ->
+        Idempotency.run("billing", "killed", %{}, fn ->
+          send(parent, :debited)
+          Process.sleep(:infinity)
+        end)
+      end)
+
+    assert_receive :debited, 1_000
+
+    retry = fn ->
+      Idempotency.run("billing", "killed", %{}, fn -> flunk("repeated debit") end)
+    end
+
+    waiting = Task.async(retry)
+    Process.exit(owner, :kill)
+    assert {:error, :idempotency_outcome_unknown} = Task.await(waiting)
+    assert {:error, :idempotency_outcome_unknown} = retry.()
+  end
+
+  test "caught exits do not leave a live caller holding a reservation" do
+    assert catch_exit(Idempotency.run("job", "exit", %{}, fn -> exit(:lost) end)) == :lost
+
+    assert {:error, :idempotency_outcome_unknown} =
+             Idempotency.run("job", "exit", %{}, fn -> flunk("repeated effect") end)
+  end
+
+  test "recursive execution of the same key cannot deadlock its owner" do
+    assert :done =
+             Idempotency.run("job", "nested", %{}, fn ->
+               assert {:error, :idempotency_in_progress} =
+                        Idempotency.run("job", "nested", %{}, fn -> flunk("recursive effect") end)
+
+               :done
+             end)
   end
 
   test "a conflict cannot poison a receipt or reserve the key in another scope" do

@@ -249,6 +249,14 @@ Multiple readers can retrieve the same reference. Published files older than
 
 ## Runtime Model
 
+For keyed Job and schedule creation on one Core, a reservation serializes
+overlapping matching requests. A different payload conflicts. If the owner
+process exits without returning, the retained outcome is unknown and the
+gRPC request fails with a failed precondition on replay. Ordinary raised
+exceptions release the reservation. Receipts are process-local, expire after
+24 hours and may be evicted at 10,000 entries. Reconcile authoritative state
+before retrying an uncertain external effect.
+
 A stable job definition owns a validated bundle, resolved configuration,
 schedules, storage declarations, owner node, lifecycle state, data generation,
 and persistent `job_id`. Batch jobs retain one-to-many execution history and

@@ -27,22 +27,33 @@ defmodule MirrorNeuron.Scheduler.Schedules.Windows do
   end
 
   defp due_window_dispatches(schedule, now) do
-    now_iso = DateTime.to_iso8601(now)
-
     schedule
     |> Map.get("dispatches", [])
     |> Enum.filter(fn dispatch ->
       dispatch["status"] == "submitted" and
-        is_binary(dispatch["window_end_at"]) and
-        dispatch["window_end_at"] <= now_iso and
+        expired?(dispatch["window_end_at"], now) and
         get_in(schedule, ["window", "end_action"]) in ["cancel", "pause"]
     end)
     |> Enum.map(&{schedule, &1})
   end
 
-  defp service_pause_dispatch_ids(schedules, due, now) do
-    now_iso = DateTime.to_iso8601(now)
+  defp expired?(value, now) do
+    case window_end(value) do
+      nil -> false
+      finish -> DateTime.compare(finish, now) != :gt
+    end
+  end
 
+  defp window_end(value) when is_binary(value) do
+    case DateTime.from_iso8601(value) do
+      {:ok, finish, _offset} -> finish
+      _ -> nil
+    end
+  end
+
+  defp window_end(_), do: nil
+
+  defp service_pause_dispatch_ids(schedules, due, now) do
     open_service_keys =
       schedules
       |> Enum.filter(&Eligibility.service_schedule?/1)
@@ -51,7 +62,7 @@ defmodule MirrorNeuron.Scheduler.Schedules.Windows do
         |> Map.get("dispatches", [])
         |> Enum.filter(fn dispatch ->
           dispatch["status"] == "submitted" and
-            (not is_binary(dispatch["window_end_at"]) or dispatch["window_end_at"] > now_iso)
+            not expired?(dispatch["window_end_at"], now)
         end)
         |> Enum.map(&service_window_key(schedule, &1))
       end)
@@ -65,7 +76,11 @@ defmodule MirrorNeuron.Scheduler.Schedules.Windows do
         selected
       else
         {_schedule, dispatch} =
-          Enum.max_by(entries, fn {_schedule, item} -> item["window_end_at"] end)
+          Enum.max_by(
+            entries,
+            fn {_schedule, item} -> window_end(item["window_end_at"]) end,
+            DateTime
+          )
 
         MapSet.put(selected, dispatch["dispatch_id"])
       end
