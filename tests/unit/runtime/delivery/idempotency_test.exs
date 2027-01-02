@@ -45,6 +45,26 @@ defmodule MirrorNeuron.Runtime.IdempotencyTest do
     assert result == {:ok, {:ok, "original"}}
   end
 
+  test "a crash after the effect but before its receipt cannot double-charge a retry" do
+    # The counter is owned by the test, so the effect survives the caller.
+    charges = :atomics.new(1, [])
+    parent = self()
+    debit = fn -> :atomics.add_get(charges, 1, 1) end
+
+    {pid, ref} =
+      spawn_monitor(fn ->
+        Idempotency.run("billing", "debit", %{amount: 1}, fn ->
+          send(parent, {:charged, debit.()})
+          exit(:after_debit)
+        end)
+      end)
+
+    assert_receive {:charged, 1}, 1_000
+    assert_receive {:DOWN, ^ref, :process, ^pid, :after_debit}, 1_000
+    Idempotency.run("billing", "debit", %{amount: 1}, debit)
+    assert :atomics.get(charges, 1) == 1
+  end
+
   test "a conflict cannot poison a receipt or reserve the key in another scope" do
     assert :a = Idempotency.run("job-a", "key", %{n: 1}, fn -> :a end)
 

@@ -252,6 +252,73 @@ defmodule MirrorNeuron.Runtime.JobCoordinator.OwnerContractTest do
       {:ok, state: state}
     end
 
+    test "repeated worker deaths preserve the run and restore a paused checkpoint", %{
+      state: state
+    } do
+      plan = %{"placements" => [%{"agent_id" => "worker", "node" => to_string(Node.self())}]}
+      state = Topology.put_scheduler_plan(state, plan)
+      assert {:ok, _} = Workers.start_agents(state)
+      assert :ok = Processes.wait_for_agents_ready(state, 1_000)
+      assert {:ok, original} = Processes.lookup_registered_agent(state.job_id, "worker")
+      context = :sys.get_state(original).runtime_context
+      assert context.workflow_run_id == WorkflowLedger.run_id(state.workflow_state)
+
+      Enum.reduce(1..5, original, fn _, old ->
+        ref = Process.monitor(old)
+        Process.exit(old, :kill)
+        assert_receive {:DOWN, ^ref, :process, ^old, :killed}, 1_000
+        assert :ok = Processes.wait_for_agents_stopped(state, 1_000)
+        assert {:ok, recovered} = Workers.recover_agents(state, ["worker"], %{"paused" => true})
+        assert {:ok, pid} = Processes.lookup_registered_agent(state.job_id, "worker")
+        refute old == pid
+        assert %{paused?: true, runtime_context: restored} = :sys.get_state(pid)
+        assert restored.workflow_run_id == context.workflow_run_id
+        assert restored.attempt == context.attempt
+        refute Policy.pending_policy_action?(recovered, "worker")
+        pid
+      end)
+    end
+
+    test "completed agents stay absent even if the recovery list is replayed", %{state: state} do
+      done = %{state | completed_agents: MapSet.new(["worker"])}
+      assert {:ok, ^done} = Workers.recover_agents(done, ["worker", "worker"])
+      assert :missing = Processes.lookup_registered_agent(state.job_id, "worker")
+    end
+
+    test "a partial startup stops at the unavailable target and retires the partial placement", %{
+      state: state
+    } do
+      # A generated invalid node name cannot resolve to a connected node.
+      missing = "absent-#{state.job_id}@invalid"
+      worker = state.nodes_by_id["worker"]
+      other = %{worker | node_id: "unavailable"}
+      last = %{worker | node_id: "last"}
+      nodes = [worker, other, last]
+      plan = %{"placements" => [%{"agent_id" => "unavailable", "node" => missing}]}
+
+      state =
+        Topology.put_scheduler_plan(
+          %{
+            state
+            | runtime_nodes: nodes,
+              agent_ids: Enum.map(nodes, & &1.node_id),
+              nodes_by_id: Map.new(nodes, &{&1.node_id, &1})
+          },
+          plan
+        )
+
+      on_exit(fn -> Processes.terminate_agent_workers(state) end)
+      assert {:error, reason, ^state} = Workers.start_agents(state, [missing])
+      assert reason =~ "unavailable"
+      assert reason =~ missing
+      assert :missing = Processes.lookup_registered_agent(state.job_id, "last")
+      assert {:ok, pid} = Processes.lookup_registered_agent(state.job_id, "worker")
+      ref = Process.monitor(pid)
+      Processes.terminate_agent_workers(state)
+      assert_receive {:DOWN, ^ref, :process, ^pid, _}, 1_000
+      assert :ok = Processes.wait_for_agents_stopped(state, 1_000)
+    end
+
     test "deployment cancels a pending restart and replacing a live worker retires the old PID",
          %{state: state} do
       assert {:ok, pending} =

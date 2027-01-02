@@ -23,6 +23,36 @@ defmodule MirrorNeuron.Execution.LeaseManager.InterleavingsTest do
     assert {:reply, {:ok, %{"lease_id" => ^id}}} = :gen_server.receive_response(req, 1000)
   end
 
+  test "owner death promotes a waiter and delayed releases cannot free its slots", %{server: s} do
+    for round <- 1..100 do
+      parent = self()
+
+      owner =
+        Task.async(fn ->
+          {:ok, held} = LeaseManager.acquire(s, "gpu", 2)
+          send(parent, {:owned, round, held["lease_id"]})
+
+          receive do
+            :finish -> :ok
+          after
+            2_000 -> flunk("owner never released")
+          end
+        end)
+
+      assert_receive {:owned, ^round, old}, 1_000
+      {req, id} = enqueue(s, 2)
+      send(owner.pid, :finish)
+      assert :ok = Task.await(owner)
+      grant(req, id)
+      LeaseManager.release(s, old)
+      assert %{"gpu" => %{in_use: 2, active: 1, queued: 0}} = LeaseManager.stats(s)
+      LeaseManager.release(s, id)
+      state = :sys.get_state(s)
+      assert state.monitors == %{} and state.lease_monitors == %{}
+      assert state.leases == %{} and state.waiting == %{}
+    end
+  end
+
   test "partial releases cannot bypass a large head or charge slots twice", %{server: s} do
     {:ok, a} = LeaseManager.acquire(s, "gpu", 1)
     {:ok, b} = LeaseManager.acquire(s, "gpu", 1)

@@ -72,6 +72,19 @@ defmodule MirrorNeuron.Grpc.FederatedJobRPCTest do
       reply(updated)
     end
 
+    def export_job_backup(request, stream) do
+      state = PeerState.get!(stream)
+      fetch!(state.jobs, "job_id", request.job_id)
+      chunk = %Job.JobBackupChunk{path: "data.bin", data: <<0, 255>>, mode: 0o600, version: 1}
+      GRPC.Server.send_reply(stream, chunk)
+
+      if Map.get(state, :interrupt_backup) do
+        raise GRPC.RPCError, status: :unavailable, message: "private owner diagnostic"
+      end
+
+      GRPC.Server.send_reply(stream, %{chunk | data: <<1, 0>>, eof: true})
+    end
+
     defp fetch!(items, key, id) do
       Enum.find(items, &(&1[key] == id)) ||
         raise GRPC.RPCError, status: :not_found, message: "missing owner record"
@@ -93,6 +106,22 @@ defmodule MirrorNeuron.Grpc.FederatedJobRPCTest do
       }
     end
 
+    def get_federated_peer(request, stream) do
+      state = PeerState.get!(stream)
+      send(state.observer, {:probe, request.node_name})
+      %Cluster.GetFederatedPeerResponse{peer_json: "{}", version: 1}
+    end
+
+    def list_services(request, stream) do
+      state = PeerState.get!(stream)
+      send(state.observer, {:service_filter, Jason.decode!(request.query_json)})
+
+      %Cluster.ListServicesResponse{
+        result_json: Jason.encode!(%{"services" => [%{"name" => "owner-service"}]}),
+        version: 1
+      }
+    end
+
     for {method, response} <- [
           set_node_maintenance: Cluster.SetNodeMaintenanceResponse,
           get_node_drain_status: Cluster.GetNodeDrainStatusResponse,
@@ -108,6 +137,52 @@ defmodule MirrorNeuron.Grpc.FederatedJobRPCTest do
         )
       end
     end
+  end
+
+  defmodule PeerInteractions do
+    use GRPC.Server, service: MirrorNeuron.Grpc.InteractionService
+
+    def command(request, stream) do
+      state = PeerState.get!(stream)
+      input = Jason.decode!(request.resource_json)
+      send(state.observer, {:interaction, input})
+      item = %{"id" => "remote-review", "revision" => 7, "state" => "pending"}
+
+      case input do
+        %{"op" => "snapshot"} ->
+          reply(%{"items" => [item], "cursor" => "10-0"})
+
+        %{"op" => "get", "id" => "remote-review"} ->
+          reply(item)
+
+        %{"op" => "get"} ->
+          reply(%{"error" => "not_found"})
+
+        %{"op" => "respond", "expected_revision" => 6} ->
+          reply(%{"error" => "revision_conflict"})
+
+        %{"op" => "respond", "expected_revision" => 7} ->
+          reply(%{item | "revision" => 8, "state" => "responded"})
+      end
+    end
+
+    def watch(request, stream) do
+      state = PeerState.get!(stream)
+      %{"cursor" => cursor} = Jason.decode!(request.resource_json)
+      send(state.observer, {:watch, cursor})
+
+      if cursor == "10-0" do
+        GRPC.Server.send_reply(
+          stream,
+          reply(%{"id" => "11-0", "data" => %{"id" => "remote-review", "revision" => 8}})
+        )
+      end
+
+      GRPC.Server.send_reply(stream, reply(%{"error" => "cursor_expired"}))
+    end
+
+    defp reply(value),
+      do: %Cluster.GetResourceResponse{resource_json: Jason.encode!(value), version: 1}
   end
 
   defmodule PeerEvents do
@@ -149,7 +224,7 @@ defmodule MirrorNeuron.Grpc.FederatedJobRPCTest do
       start: {Agent, :start_link, [fn -> initial end, [name: PeerState]]}
     })
 
-    servers = [PeerJobs, PeerCluster, PeerEvents]
+    servers = [PeerJobs, PeerCluster, PeerEvents, PeerInteractions]
     {:ok, _, port} = GRPC.Server.start(servers, 0, ip: {127, 0, 0, 1})
     on_exit(fn -> GRPC.Server.stop(servers) end)
 
@@ -251,6 +326,119 @@ defmodule MirrorNeuron.Grpc.FederatedJobRPCTest do
       assert_receive {:peer_call, ^operation, ^request}
     end
   end
+
+  test "a truncated backup reports an outage and a fresh stream delivers exact binary chunks", %{
+    id: id
+  } do
+    request = %Job.JobRequest{job_id: id, version: 1}
+    receiver = self()
+    relay = fn chunk -> send(receiver, {:chunk, chunk}) end
+    Agent.update(PeerState, &Map.put(&1, :interrupt_backup, true))
+
+    error =
+      assert_raise GRPC.RPCError, fn ->
+        FederationClient.stream_job_backup(@owner, request, relay)
+      end
+
+    assert error.status == GRPC.Status.unavailable()
+    refute error.message =~ "private owner diagnostic"
+    assert_received {:chunk, %Job.JobBackupChunk{path: "data.bin", data: <<0, 255>>, eof: false}}
+    refute_received {:chunk, _}
+
+    Agent.update(PeerState, &Map.put(&1, :interrupt_backup, false))
+    assert :ok = FederationClient.stream_job_backup(@owner, request, relay)
+    assert_received {:chunk, first}
+    assert_received {:chunk, last}
+    refute_received {:chunk, _}
+    assert first.path == "data.bin" and last.path == first.path
+    assert first.mode == 0o600 and not first.eof and last.eof
+    assert first.data <> last.data == <<0, 255, 1, 0>>
+  end
+
+  test "an authenticated probe observes peer loss and subsequent recovery" do
+    assert :ok = FederationClient.probe_peer(@owner)
+    assert_receive {:probe, source}
+    assert source == to_string(MirrorNeuron.Cluster.NodeAdapter.self())
+    Agent.update(PeerState, &%{&1 | online: false})
+    assert {:error, %GRPC.RPCError{status: status}} = FederationClient.probe_peer(@owner)
+    assert status == GRPC.Status.unavailable()
+    Agent.update(PeerState, &%{&1 | online: true})
+    assert :ok = FederationClient.probe_peer(@owner)
+    assert_receive {:probe, ^source}
+
+    assert [%{"name" => "owner-service"}] =
+             FederationClient.list_services(@owner, limit: 4, active: true)
+
+    assert_receive {:service_filter, %{"limit" => 4, "active" => true}}
+  end
+
+  test "review commands preserve the remote revision and never answer an unknown review", %{
+    channel: channel,
+    rpc: rpc
+  } do
+    decision = %{
+      "op" => "respond",
+      "id" => "remote-review",
+      "expected_revision" => 6,
+      "command_id" => "review-1",
+      "answer" => %{"option_id" => "yes"}
+    }
+
+    call = fn input ->
+      MirrorNeuron.Grpc.InteractionStub.command(channel, interaction_request(input), rpc)
+    end
+
+    assert {:error, error} = call.(decision)
+    assert error.status == GRPC.Status.failed_precondition()
+    assert error.message == "revision_conflict"
+    assert_received {:interaction, %{"op" => "get", "id" => "remote-review"}}
+    assert_received {:interaction, ^decision}
+    current = %{decision | "expected_revision" => 7, "command_id" => "review-2"}
+    assert {:ok, response} = call.(current)
+    assert %{"state" => "responded", "revision" => 8} = Jason.decode!(response.resource_json)
+    assert_received {:interaction, ^current}
+    assert {:ok, missing} = call.(%{current | "id" => "unknown"})
+    assert Jason.decode!(missing.resource_json) == %{"error" => "not_found"}
+    refute_received {:interaction, %{"op" => "respond"}}
+  end
+
+  test "a remote review advances only the owner cursor and propagates expiry on resume", %{
+    channel: channel,
+    rpc: rpc
+  } do
+    alias MirrorNeuron.Grpc.InteractionStub
+
+    assert {:ok, response} =
+             InteractionStub.command(channel, interaction_request(%{"op" => "snapshot"}), rpc)
+
+    assert %{"cursor" => cursor, "items" => [%{"id" => "remote-review", "revision" => 7}]} =
+             Jason.decode!(response.resource_json)
+
+    decode = fn token -> token |> Base.url_decode64!(padding: false) |> Jason.decode!() end
+    initial = decode.(cursor)
+    assert initial[@owner] == "10-0"
+    assert map_size(initial) == 2
+
+    read = fn token ->
+      assert {:ok, stream} =
+               InteractionStub.watch(channel, interaction_request(%{"cursor" => token}), rpc)
+
+      Enum.map(stream, fn {:ok, message} -> Jason.decode!(message.resource_json) end)
+    end
+
+    assert [
+             %{"id" => next, "data" => %{"id" => "remote-review", "revision" => 8}},
+             %{"error" => "cursor_expired"}
+           ] = read.(cursor)
+
+    assert_received {:watch, "10-0"}
+    assert decode.(next) == Map.put(initial, @owner, "11-0")
+    assert [%{"error" => "cursor_expired"}] = read.(next)
+    assert_received {:watch, "11-0"}
+  end
+
+  defp interaction_request(input),
+    do: %Cluster.SetResourceRequest{resource_json: Jason.encode!(input), version: 1}
 
   defp result(response) do
     assert {:ok, %{result_json: body, version: 1}} = response
